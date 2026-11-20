@@ -52,8 +52,11 @@ map[call:true render:true runtest:true]
 
 ### `gno.formatTool`
 
-When the language server is enabled and one of `default`/`gofumpt` is chosen, the language server will handle formatting. If `custom` tool is selected, the extension will use the `customFormatter` tool in the `#go.alternateTools#` section.<br/>
-Allowed Options: `default`, `gofumpt`
+Formatter to use. When the language server is enabled, it handles formatting.<br/>
+Allowed Options:
+
+* `default`: Formats the file according to the standard Gno style.
+
 
 Default: `"default"`
 
@@ -79,20 +82,6 @@ Allowed Options:
 
 
 Default: `"beside"`
-
-### `gno.gopath`
-
-Specify GOPATH here to override the one that is set as environment variable. The inferred GOPATH from workspace root overrides this, if go.inferGopath is set to true.
-
-### `gno.goroot`
-
-Specifies the GOROOT to use when no environment variable is set.
-
-### `gno.inferGopath`
-
-Infer GOPATH from the workspace root. This is ignored when using Go Modules.
-
-Default: `false`
 
 ### `gno.languageServerFlags`
 
@@ -198,10 +187,6 @@ Default: `false`
 Specifies the timeout for go test in ParseDuration format.
 
 Default: `"30s"`
-
-### `gno.toolsGopath`
-
-Location to install the Go tools that the extension depends on if you don't want them in your GOPATH.
 
 ### `gno.toolsManagement.checkForUpdates`
 

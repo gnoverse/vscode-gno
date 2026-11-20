@@ -55,7 +55,6 @@
   "dependencies": {
     "@vscode/debugadapter": "1.68.0",
     "@vscode/debugprotocol": "1.68.0",
-    "diff": "9.0.0",
     "moment": "2.31.0",
     "semver": "7.8.6",
     "tree-kill": "file:third_party/tree-kill",
@@ -97,10 +96,6 @@
       "supported": "limited",
       "restrictedConfigurations": [
         "gno.alternateTools",
-        "gno.gnopath",
-        "gno.gnoroot",
-        "gno.inferGnopath",
-        "gno.toolsGnopath",
         "gno.toolsEnvVars",
         "gno.toolsManagement.go"
       ]
@@ -535,51 +530,14 @@
         "gno.formatTool": {
           "type": "string",
           "default": "default",
-          "markdownDescription": "When the language server is enabled and one of `default`/`gofumpt` is chosen, the language server will handle formatting. If `custom` tool is selected, the extension will use the `customFormatter` tool in the `#go.alternateTools#` section.",
+          "markdownDescription": "Formatter to use. When the language server is enabled, it handles formatting.",
           "scope": "resource",
           "enum": [
-            "default",
-            "gofumpt"
+            "default"
           ],
           "markdownEnumDescriptions": [
-            "If the language server is enabled, format via the language server, which already gofumpt.",
-            "Formats the file according to the standard Gno style. (not applicable when the language server is enabled)",
-            "Organizes imports and formats the file with gofumpt. (not applicable when the language server is enabled)",
-            "See https://github.com/mvdan/gofumpt."
+            "Formats the file according to the standard Gno style."
           ]
-        },
-        "gno.inferGopath": {
-          "type": "boolean",
-          "default": false,
-          "description": "Infer GOPATH from the workspace root. This is ignored when using Go Modules.",
-          "scope": "resource"
-        },
-        "gno.gopath": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "description": "Specify GOPATH here to override the one that is set as environment variable. The inferred GOPATH from workspace root overrides this, if go.inferGopath is set to true.",
-          "scope": "machine-overridable"
-        },
-        "gno.toolsGopath": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "description": "Location to install the Go tools that the extension depends on if you don't want them in your GOPATH.",
-          "scope": "machine-overridable"
-        },
-        "gno.goroot": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "description": "Specifies the GOROOT to use when no environment variable is set.",
-          "scope": "machine-overridable"
         },
         "gno.testOnSave": {
           "type": "boolean",
