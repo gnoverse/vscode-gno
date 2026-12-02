@@ -27,22 +27,18 @@ import {
 	Message,
 	ProvideCodeLensesSignature,
 	ProvideCompletionItemsSignature,
-	ProvideDocumentFormattingEditsSignature,
 	ResponseError,
 	RevealOutputChannelOn
 } from 'vscode-languageclient';
-import moment from 'moment';
 import { LanguageClient, ServerOptions } from 'vscode-languageclient/node';
 import { getGnoConfig, getGnoplsConfig, getExtensionInfo } from '../config';
 import { toolExecutionEnvironment } from '../gnoEnv';
-import { GoDocumentFormattingEditProvider, usingCustomFormatTool } from './legacy/gnoFormat';
 import { latestToolVersion, promptForMissingTool, promptForUpdatingTool } from '../gnoInstallTools';
 import { getTool, Tool } from '../gnoTools';
 import { getFromGlobalState, updateGlobalState } from '../stateUtils';
 import {
 	getBinPath,
 	getCheckForToolsUpdatesConfig,
-	getCurrentGoPath,
 	getGoVersion,
 	getWorkspaceFolderPath,
 	removeDuplicateDiagnostics,
@@ -52,12 +48,13 @@ import {
 } from '../util';
 import { getToolFromToolPath } from '../utils/pathUtils';
 import { CompletionItemKind, FoldingContext } from 'vscode';
-import { ProvideFoldingRangeSignature } from 'vscode-languageclient/lib/common/foldingRange';
+import { ProvideFoldingRangeSignature } from 'vscode-languageclient';
 import { CommandFactory } from '../commands';
 import { updateLanguageServerIconGoStatusBar } from '../gnoStatus';
-import { createHash } from 'crypto';
 import { GoExtensionContext } from '../context';
 import { GoDocumentSelector } from '../gnoMode';
+import { getSelectedNetwork } from '../gnoNetwork';
+import { packageSourceLink, packageSourceLinksInMarkdown } from './packageLinks';
 
 export interface LanguageServerConfig {
 	serverName: string;
@@ -67,9 +64,6 @@ export interface LanguageServerConfig {
 	enabled: boolean;
 	flags: string[];
 	env: any;
-	features: {
-		formatter?: GoDocumentFormattingEditProvider;
-	};
 	checkForUpdates: string;
 }
 
@@ -116,12 +110,6 @@ export class Restart {
 	}
 }
 
-// computes a bigint fingerprint of the machine id.
-function hashMachineID(salt?: string): number {
-	const hash = createHash('md5').update(`${vscode.env.machineId}${salt}`).digest('hex');
-	return parseInt(hash.substring(0, 8), 16);
-}
-
 // scheduleGoplsSuggestions sets timeouts for the various gopls-specific
 // suggestions. We check user's gopls versions once per day to prompt users to
 // update to the latest version. We also check if we should prompt users to
@@ -131,9 +119,6 @@ export function scheduleGoplsSuggestions(goCtx: GoExtensionContext) {
 		return;
 	}
 	// Some helper functions.
-	const usingGo = (): boolean => {
-		return vscode.workspace.textDocuments.some((doc) => doc.languageId === 'gno');
-	};
 	const installGopls = async (cfg: LanguageServerConfig) => {
 		const tool = getTool('gnopls');
 		const versionToUpdate = await shouldUpdateLanguageServer(tool, cfg);
@@ -141,7 +126,7 @@ export function scheduleGoplsSuggestions(goCtx: GoExtensionContext) {
 			return;
 		}
 
-		promptForUpdatingTool(tool.name, versionToUpdate);
+		void promptForUpdatingTool(tool.name, versionToUpdate);
 	};
 	const update = async () => {
 		setTimeout(update, timeDay);
@@ -171,7 +156,7 @@ export async function stopLanguageClient(goCtx: GoExtensionContext) {
 	// crashes during shutdown before responding to the
 	// shutdown request. Enforce client-side timeout.
 	try {
-		c.stop(2000);
+		void c.stop(2000);
 	} catch (e) {
 		c.outputChannel?.appendLine(`Failed to stop client: ${e}`);
 	}
@@ -195,15 +180,15 @@ export function toServerInfo(res?: InitializeResult): ServerInfo | undefined {
 		const v = <serverVersionJSON>(res.serverInfo?.version ? JSON.parse(res.serverInfo.version) : {});
 		info.Version = v.Version || v.version;
 		info.GoVersion = v.GoVersion;
-	} catch (e) {
+	} catch {
 		// gopls is not providing any info, that's ok.
 	}
 	return info;
 }
 
 export interface BuildLanguageClientOption extends LanguageServerConfig {
-	outputChannel?: vscode.OutputChannel;
-	traceOutputChannel?: vscode.OutputChannel;
+	outputChannel?: vscode.LogOutputChannel;
+	traceOutputChannel?: vscode.LogOutputChannel;
 }
 
 // buildLanguageClientOption returns the default, extra configuration
@@ -216,10 +201,10 @@ export function buildLanguageClientOption(
 	// Reuse the same output channel for each instance of the server.
 	if (cfg.enabled) {
 		if (!goCtx.serverOutputChannel) {
-			goCtx.serverOutputChannel = vscode.window.createOutputChannel(cfg.serverName + ' (server)');
+			goCtx.serverOutputChannel = vscode.window.createOutputChannel(cfg.serverName + ' (server)', { log: true });
 		}
 		if (!goCtx.serverTraceChannel) {
-			goCtx.serverTraceChannel = vscode.window.createOutputChannel(cfg.serverName);
+			goCtx.serverTraceChannel = vscode.window.createOutputChannel(cfg.serverName, { log: true });
 		}
 	}
 	return Object.assign(
@@ -231,18 +216,12 @@ export function buildLanguageClientOption(
 	);
 }
 
-export class GoLanguageClient extends LanguageClient implements vscode.Disposable {
-	constructor(id: string, name: string, serverOptions: ServerOptions, clientOptions: LanguageClientOptions) {
-		super(id, name, serverOptions, clientOptions);
-	}
-}
-
 // buildLanguageClient returns a language client built using the given language server config.
 // The returned language client need to be started before use.
 export async function buildLanguageClient(
 	goCtx: GoExtensionContext,
 	cfg: BuildLanguageClientOption
-): Promise<GoLanguageClient> {
+): Promise<LanguageClient> {
 	await getLocalGoplsVersion(cfg); // populate and cache cfg.version
 	const goplsWorkspaceConfig = await adjustGoplsWorkspaceConfiguration(cfg, getGnoplsConfig(), 'gnopls', undefined);
 
@@ -252,7 +231,7 @@ export async function buildLanguageClient(
 	let initializationError: ResponseError<InitializeError> | undefined = undefined;
 
 	// cfg is captured by closures for later use during error report.
-	const c = new GoLanguageClient(
+	const c = new LanguageClient(
 		'gno', // id
 		cfg.serverName, // name e.g. gopls
 		{
@@ -292,7 +271,7 @@ export async function buildLanguageClient(
 				},
 				closed: () => {
 					if (initializationError !== undefined) {
-						suggestGoplsIssueReport(
+						void suggestGoplsIssueReport(
 							goCtx,
 							cfg,
 							'The gnopls server failed to initialize.',
@@ -317,7 +296,7 @@ export async function buildLanguageClient(
 							action: CloseAction.Restart
 						};
 					}
-					suggestGoplsIssueReport(
+					void suggestGoplsIssueReport(
 						goCtx,
 						cfg,
 						'The connection to gnopls has been closed. The gnopls server may have crashed.',
@@ -331,18 +310,38 @@ export async function buildLanguageClient(
 				}
 			},
 			middleware: {
-				handleWorkDoneProgress: async (token, params, next) => {
-					switch (params.kind) {
-						case 'begin':
-							break;
+				provideDocumentLinks: async (document, token, next) => {
+					const links = await next(document, token);
+					const { gnoweb, target } = packageLinkSettings(document.uri);
+					for (const link of links ?? []) {
+						if (link.target) {
+							link.target = vscode.Uri.parse(packageSourceLink(link.target.toString(), gnoweb, target));
+						}
 					}
-					next(token, params);
+					return links;
+				},
+				provideHover: async (document, position, token, next) => {
+					const hover = await next(document, position, token);
+					if (hover) {
+						const { gnoweb, target } = packageLinkSettings(document.uri);
+						hover.contents = hover.contents.map((content) => {
+							if (typeof content === 'string') {
+								return packageSourceLinksInMarkdown(content, gnoweb, target);
+							}
+							if (content instanceof vscode.MarkdownString) {
+								content.value = packageSourceLinksInMarkdown(content.value, gnoweb, target);
+							}
+							return content;
+						});
+					}
+					return hover;
 				},
 				executeCommand: async (command: string, args: any[], next: ExecuteCommandSignature) => {
 					try {
 						if (command === 'gnopls.tidy') {
 							await vscode.workspace.saveAll(false);
 						}
+						return await next(command, args);
 					} catch (e) {
 						// TODO: how to print ${e} reliably???
 						const answer = await vscode.window.showErrorMessage(
@@ -387,26 +386,13 @@ export async function buildLanguageClient(
 						}
 					}, []);
 				},
-				provideDocumentFormattingEdits: async (
-					document: vscode.TextDocument,
-					options: vscode.FormattingOptions,
-					token: vscode.CancellationToken,
-					next: ProvideDocumentFormattingEditsSignature
-				) => {
-					if (cfg.features.formatter) {
-						return cfg.features.formatter.provideDocumentFormattingEdits(document, options, token);
-					}
-					return next(document, options, token);
-				},
 				handleDiagnostics: (
 					uri: vscode.Uri,
 					diagnostics: vscode.Diagnostic[],
 					next: HandleDiagnosticsSignature
 				) => {
-					const { buildDiagnosticCollection, lintDiagnosticCollection, vetDiagnosticCollection } = goCtx;
+					const { lintDiagnosticCollection } = goCtx;
 					// Deduplicate diagnostics with those found by the other tools.
-					removeDuplicateDiagnostics(vetDiagnosticCollection, uri, diagnostics);
-					removeDuplicateDiagnostics(buildDiagnosticCollection, uri, diagnostics);
 					removeDuplicateDiagnostics(lintDiagnosticCollection, uri, diagnostics);
 
 					return next(uri, diagnostics);
@@ -468,24 +454,6 @@ export async function buildLanguageClient(
 						}
 					}
 					return list;
-				},
-				// Keep track of the last file change in order to not prompt
-				// user if they are actively working.
-				didOpen: async (e, next) => {
-					goCtx.lastUserAction = new Date();
-					next(e);
-				},
-				didChange: async (e, next) => {
-					goCtx.lastUserAction = new Date();
-					next(e);
-				},
-				didClose: async (e, next) => {
-					goCtx.lastUserAction = new Date();
-					next(e);
-				},
-				didSave: async (e, next) => {
-					goCtx.lastUserAction = new Date();
-					next(e);
 				},
 				workspace: {
 					configuration: async (
@@ -624,7 +592,11 @@ async function passLinkifyShowMessageToGopls(cfg: LanguageServerConfig, goplsCon
 	return goplsConfig;
 }
 
-// createTestCodeLens adds the go.test.cursor and go.debug.cursor code lens
+function packageLinkSettings(uri: vscode.Uri) {
+	return { gnoweb: getSelectedNetwork()?.gnoweb, target: getGnoplsConfig(uri)['ui.documentation.linkTarget'] };
+}
+
+// Forward the language server test lens to the Gno test runner.
 function createTestCodeLens(lens: vscode.CodeLens): vscode.CodeLens[] {
 	// CodeLens argument signature in gopls is [fileName: string, testFunctions: string[], benchFunctions: string[]],
 	// so this needs to be deconstructured here
@@ -637,11 +609,6 @@ function createTestCodeLens(lens: vscode.CodeLens): vscode.CodeLens[] {
 			title: '',
 			...lens.command,
 			command: 'gno.test.cursor',
-			arguments: [{ functionName: lens.command?.arguments?.[1][0] }]
-		}),
-		new vscode.CodeLens(lens.range, {
-			title: 'debug test',
-			command: 'gno.debug.cursor',
 			arguments: [{ functionName: lens.command?.arguments?.[1][0] }]
 		})
 	];
@@ -657,7 +624,9 @@ export async function watchLanguageServerConfiguration(goCtx: GoExtensionContext
 		e.affectsConfiguration('gno.languageServerFlags') ||
 		e.affectsConfiguration('gno.alternateTools') ||
 		e.affectsConfiguration('gno.toolsEnvVars') ||
-		e.affectsConfiguration('gno.formatTool')
+		e.affectsConfiguration('gno.formatTool') ||
+		e.affectsConfiguration('gno.network') ||
+		e.affectsConfiguration('gno.networks')
 		// TODO: Should we check http.proxy too? That affects toolExecutionEnvironment too.
 	) {
 		vscode.commands.executeCommand('gno.languageserver.restart', RestartReason.CONFIG_CHANGE);
@@ -667,20 +636,11 @@ export async function watchLanguageServerConfiguration(goCtx: GoExtensionContext
 export async function buildLanguageServerConfig(
 	goConfig: vscode.WorkspaceConfiguration
 ): Promise<LanguageServerConfig> {
-	let formatter: GoDocumentFormattingEditProvider | undefined;
-	if (usingCustomFormatTool(goConfig)) {
-		formatter = new GoDocumentFormattingEditProvider();
-	}
 	const cfg: LanguageServerConfig = {
 		serverName: '', // remain empty if gopls binary can't be found.
 		path: '',
 		enabled: goConfig['useLanguageServer'] === true,
 		flags: goConfig['languageServerFlags'] || [],
-		features: {
-			// TODO: We should have configs that match these names.
-			// Ultimately, we should have a centralized language server config rather than separate fields.
-			formatter: formatter
-		},
 		env: toolExecutionEnvironment(),
 		checkForUpdates: getCheckForToolsUpdatesConfig(goConfig)
 	};
@@ -722,13 +682,6 @@ Please try reinstalling it.`);
  */
 export function getLanguageServerToolPath(): string | undefined {
 	const goConfig = getGnoConfig();
-	// Check that all workspace folders are configured with the same GOPATH.
-	if (!allFoldersHaveSameGopath()) {
-		vscode.window.showInformationMessage(
-			`The Gno language server is currently not supported in a multi-root set-up with different GNOPATHs (${gopathsPerFolder()}).`
-		);
-		return;
-	}
 	// Get the path to gopls (getBinPath checks for alternate tools).
 	const goplsBinaryPath = getBinPath('gnopls');
 	if (path.isAbsolute(goplsBinaryPath)) {
@@ -748,23 +701,7 @@ Please install it and reload this VS Code window.`
 	}
 
 	// Prompt the user to install gopls.
-	promptForMissingTool('gnopls');
-}
-
-function allFoldersHaveSameGopath(): boolean {
-	if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length <= 1) {
-		return true;
-	}
-	const tempGopath = getCurrentGoPath(vscode.workspace.workspaceFolders[0].uri);
-	return vscode.workspace.workspaceFolders.find((x) => tempGopath !== getCurrentGoPath(x.uri)) ? false : true;
-}
-
-function gopathsPerFolder(): string[] {
-	const result: string[] = [];
-	for (const folder of vscode.workspace.workspaceFolders ?? []) {
-		result.push(getCurrentGoPath(folder.uri));
-	}
-	return result;
+	void promptForMissingTool('gnopls');
 }
 
 export async function shouldUpdateLanguageServer(
@@ -799,12 +736,14 @@ export async function shouldUpdateLanguageServer(
 		return null;
 	}
 
-	// Get the latest gopls version. If it is for nightly, using the prereleased version is ok.
-	let latestVersion = cfg.checkForUpdates === 'local' ? tool.latestVersion : await latestToolVersion(tool, false);
-
-	// If we failed to get the gopls version, pick the one we know to be latest at the time of this extension's last update
+	/**
+	 * Get the latest gnopls version. If the lookup fails, fall back to the one
+	 * known to be latest at the time of this extension's last update.
+	 */
+	const latestVersion =
+		(cfg.checkForUpdates !== 'local' && (await latestToolVersion(tool, false))) || tool.latestVersion;
 	if (!latestVersion) {
-		latestVersion = tool.latestVersion;
+		return null;
 	}
 
 	// If "gopls" is so old that it doesn't have the "gopls version" command,
@@ -816,53 +755,8 @@ export async function shouldUpdateLanguageServer(
 
 	// If the user's version does not contain a timestamp,
 	// default to a semver comparison of the two versions.
-	const usersVersionSemver = semver.parse(usersVersion.version, {
-		includePrerelease: true,
-		loose: true
-	});
-	return semver.lt(usersVersionSemver!, latestVersion!) ? latestVersion : null;
-}
-
-// Copied from src/cmd/go/internal/modfetch.go.
-const pseudoVersionRE = /^v[0-9]+\.(0\.0-|\d+\.\d+-([^+]*\.)?0\.)\d{14}-[A-Za-z0-9]+(\+incompatible)?$/;
-
-// parseTimestampFromPseudoversion returns the timestamp for the given
-// pseudoversion. The timestamp is the center component, and it has the
-// format "YYYYMMDDHHmmss".
-function parseTimestampFromPseudoversion(version: string): moment.Moment | null {
-	const split = version.split('-');
-	if (split.length < 2) {
-		return null;
-	}
-	if (!semver.valid(version)) {
-		return null;
-	}
-	if (!pseudoVersionRE.test(version)) {
-		return null;
-	}
-	const sv = semver.coerce(version);
-	if (!sv) {
-		return null;
-	}
-	// Copied from src/cmd/go/internal/modfetch.go.
-	const build = sv.build.join('.');
-	const buildIndex = version.lastIndexOf(build);
-	if (buildIndex >= 0) {
-		version = version.substring(0, buildIndex);
-	}
-	const lastDashIndex = version.lastIndexOf('-');
-	version = version.substring(0, lastDashIndex);
-	const firstDashIndex = version.lastIndexOf('-');
-	const dotIndex = version.lastIndexOf('.');
-	let timestamp: string;
-	if (dotIndex > firstDashIndex) {
-		// "vX.Y.Z-pre.0" or "vX.Y.(Z+1)-0"
-		timestamp = version.substring(dotIndex + 1);
-	} else {
-		// "vX.0.0"
-		timestamp = version.substring(firstDashIndex + 1);
-	}
-	return moment.utc(timestamp, 'YYYYMMDDHHmmss');
+	const usersVersionSemver = semver.parse(usersVersion.version, { loose: true });
+	return semver.lt(usersVersionSemver!, latestVersion) ? latestVersion : null;
 }
 
 interface GoplsVersionOutput {
@@ -903,7 +797,7 @@ export const getLocalGoplsVersion = async (cfg?: LanguageServerConfig) => {
 			cfg.version = { version: v.Main.Version, goVersion: v.GoVersion };
 			return cfg.version;
 		}
-	} catch (e) {
+	} catch {
 		// do nothing
 	}
 
@@ -912,7 +806,7 @@ export const getLocalGoplsVersion = async (cfg?: LanguageServerConfig) => {
 	try {
 		const { stdout } = await execFile(cfg.path, ['version'], { env, cwd });
 		output = stdout;
-	} catch (e) {
+	} catch {
 		// The "gnopls version" command is not supported, or something else went wrong.
 		// TODO: Should we propagate this error?
 		return;
@@ -998,7 +892,7 @@ export async function suggestGoplsIssueReport(
 	if (tool) {
 		const versionToUpdate = await shouldUpdateLanguageServer(tool, goCtx.latestConfig, true);
 		if (versionToUpdate) {
-			promptForUpdatingTool(tool.name, versionToUpdate, true);
+			void promptForUpdatingTool(tool.name, versionToUpdate, true);
 			return;
 		}
 	}
@@ -1136,69 +1030,31 @@ DO NOT SHARE LOGS IF YOU ARE WORKING IN A PRIVATE REPOSITORY.
 	}
 }
 
-export const showServerOutputChannel: CommandFactory = (ctx, goCtx) => () => {
+export const showServerOutputChannel: CommandFactory = (ctx, goCtx) => async () => {
 	if (!goCtx.languageServerIsRunning) {
 		vscode.window.showInformationMessage('gnopls is not running');
 		return;
 	}
-	// likely show() is asynchronous, despite the documentation
-	goCtx.serverOutputChannel?.show();
-	let found: vscode.TextDocument | undefined;
-	for (const doc of vscode.workspace.textDocuments) {
-		if (doc.fileName.indexOf('extension-output-') !== -1) {
-			// despite show() above, this might not get the output we want, so check
-			const contents = doc.getText();
-			if (contents.indexOf('[Info  - ') === -1) {
-				continue;
-			}
-			if (found !== undefined) {
-				vscode.window.showInformationMessage('multiple docs named extension-output-...');
-			}
-			found = doc;
-			// .log, as some decoration is better than none
-			vscode.workspace.openTextDocument({
-				language: 'log',
-				content: contents
-			});
-		}
+	const log = await serverLog(goCtx);
+	if (log === undefined) {
+		vscode.window.showErrorMessage('Could not read the gnopls server output.');
+		return;
 	}
-	if (found === undefined) {
-		vscode.window.showErrorMessage('make sure "gnopls (server)" output is showing');
-	}
+	await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: 'log', content: log }));
 };
 
-function sleep(ms: number) {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+async function serverLog(goCtx: GoExtensionContext): Promise<string | undefined> {
+	if (!goCtx.logUri || !goCtx.serverOutputChannel) return undefined;
+	const file = vscode.Uri.joinPath(goCtx.logUri, goCtx.serverOutputChannel.name + '.log');
+	try {
+		return Buffer.from(await vscode.workspace.fs.readFile(file)).toString('utf8');
+	} catch {
+		return undefined;
+	}
 }
 
 async function collectGoplsLog(goCtx: GoExtensionContext): Promise<{ sanitizedLog?: string; failureReason?: string }> {
-	goCtx.serverOutputChannel?.show();
-	// Find the logs in the output channel. There is no way to read
-	// an output channel directly, but we can find the open text
-	// document, since we just surfaced the output channel to the user.
-	// See https://github.com/microsoft/vscode/issues/65108.
-	let logs: string | undefined;
-	for (let i = 0; i < 10; i++) {
-		// try a couple of times until successfully finding the channel.
-		for (const doc of vscode.workspace.textDocuments) {
-			if (doc.languageId !== 'Log') {
-				continue;
-			}
-			if (doc.isDirty || doc.isClosed) {
-				continue;
-			}
-			if (doc.fileName.indexOf('gnopls (server)') > -1) {
-				logs = doc.getText();
-				break;
-			}
-		}
-		if (logs) {
-			break;
-		}
-		// sleep a bit before the next try. The choice of the sleep time is arbitrary.
-		await sleep((i + 1) * 100);
-	}
-	return sanitizeGoplsTrace(logs);
+	return sanitizeGoplsTrace(await serverLog(goCtx));
 }
 
 enum GoplsFailureModes {

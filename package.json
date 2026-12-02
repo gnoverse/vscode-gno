@@ -44,56 +44,43 @@
     "test-compile": "tsc -p ./",
     "compile": "npm run bundle",
     "watch": "tsc -watch -p ./",
-    "test": "npm run test-compile && node ./out/test/runTest.js",
+    "test": "npm run bundle && npm run test-compile && node ./out/test/runTest.js",
     "lint": "gts lint src test",
     "lint-fix": "eslint --fix 'src/**/*.{js,jsx,ts,tsx,json,css,scss,md}'",
-    "unit-test": "npm run test-compile && node ./node_modules/mocha/bin/_mocha -u tdd --timeout 5000 --colors ./out/test/unit",
+    "unit-test": "npm run test-compile && mocha -u tdd --timeout 5000 --colors ./out/test/unit",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "license-check": "npx jsgl -l ."
   },
   "extensionDependencies": [],
   "dependencies": {
-    "diff": "4.0.2",
-    "glob": "7.1.7",
-    "json-rpc2": "2.0.0",
-    "moment": "2.29.4",
-    "node-fetch": "2.7.0",
-    "semver": "7.5.4",
+    "@vscode/debugadapter": "1.68.0",
+    "@vscode/debugprotocol": "1.68.0",
+    "moment": "2.31.0",
+    "semver": "7.8.6",
     "tree-kill": "file:third_party/tree-kill",
-    "vscode-debugadapter": "1.45.0",
-    "vscode-debugprotocol": "1.45.0",
-    "vscode-languageclient": "8.1.0",
-    "vscode-languageserver-protocol": "3.17.3",
-    "vscode-uri": "3.0.3"
+    "vscode-languageclient": "11.0.0",
+    "vscode-languageserver-protocol": "3.18.5",
+    "vscode-uri": "3.2.0"
   },
   "devDependencies": {
-    "@types/adm-zip": "0.4.33",
-    "@types/fs-extra": "8.1.1",
-    "@types/glob": "7.1.3",
-    "@types/mocha": "7.0.2",
-    "@types/node": "13.13.46",
-    "@types/node-fetch": "2.6.9",
-    "@types/semver": "7.3.4",
-    "@types/sinon": "9.0.11",
-    "@types/vscode": "1.75.0",
-    "@vscode/debugadapter-testsupport": "1.58.0",
-    "@vscode/test-electron": "2.3.8",
-    "@vscode/vsce": "^3.6.2",
-    "adm-zip": "0.4.16",
-    "esbuild": "0.17.10",
-    "fs-extra": "9.1.0",
-    "get-port": "5.1.1",
-    "gts": "4.0.0",
+    "@types/mocha": "10.0.10",
+    "@types/node": "22.20.5",
+    "@types/semver": "7.8.0",
+    "@types/vscode": "1.91.0",
+    "@vscode/debugadapter-testsupport": "1.68.0",
+    "@vscode/test-electron": "3.1.0",
+    "@vscode/vsce": "^4.1.0",
+    "esbuild": "0.28.2",
+    "glob": "14.0.3",
+    "gts": "7.0.0",
     "js-green-licenses": "4.0.0",
-    "mocha": "9.2.2",
-    "prettier": "2.2.1",
-    "sinon": "9.2.4",
-    "typescript": "4.6.4",
-    "yarn": "1.22.22"
+    "mocha": "12.0.3",
+    "prettier": "3.9.10",
+    "typescript": "6.0.3"
   },
   "engines": {
-    "vscode": "^1.75.0",
-    "node": ">=16.14.2"
+    "vscode": "^1.91.0",
+    "node": ">=22"
   },
   "activationEvents": [
     "onLanguage:gno.sum",
@@ -108,11 +95,9 @@
     "untrustedWorkspaces": {
       "supported": "limited",
       "restrictedConfigurations": [
+        "gno.gnodev.flags",
+        "gno.makeTx",
         "gno.alternateTools",
-        "gno.gnopath",
-        "gno.gnoroot",
-        "gno.inferGnopath",
-        "gno.toolsGnopath",
         "gno.toolsEnvVars",
         "gno.toolsManagement.go"
       ]
@@ -135,6 +120,20 @@
         }
       },
       {
+        "id": "gnomod",
+        "filenames": [
+          "gnomod.toml"
+        ],
+        "aliases": [
+          "gnomod.toml"
+        ],
+        "configuration": "./languages/gnomod.language-configuration.json",
+        "icon": {
+          "dark": "media/gno-icon-dark.png",
+          "light": "media/gno-icon-light.png"
+        }
+      },
+      {
         "id": "gno.mod",
         "filenames": [
           "gno.mod"
@@ -149,6 +148,11 @@
       }
     ],
     "grammars": [
+      {
+        "language": "gnomod",
+        "scopeName": "source.gnomod",
+        "path": "./syntaxes/gnomod.tmGrammar.json"
+      },
       {
         "language": "gno.mod",
         "scopeName": "gno.mod",
@@ -207,6 +211,11 @@
         "description": "Runs all unit tests in the current file."
       },
       {
+        "command": "gno.test.package",
+        "title": "Gno: Test Package",
+        "description": "Runs all unit tests and filetests in the package of the current file."
+      },
+      {
         "command": "gno.test.refresh",
         "title": "Gno Test: Refresh",
         "description": "Refresh a test in the test explorer. Only available as a context menu option in the test explorer.",
@@ -255,7 +264,7 @@
       },
       {
         "command": "gno.run.modinit",
-        "title": "Gno: Initialize gno.mod",
+        "title": "Gno: Initialize gnomod.toml",
         "description": "Run `gno mod init` in the workspace folder."
       },
       {
@@ -272,11 +281,148 @@
         "command": "gno.maketx.addpkg",
         "title": "Gno Add Package To Chain",
         "description": "Add a package to the Gno blockchain"
+      },
+      {
+        "command": "gno.network.select",
+        "title": "Gno: Select Network",
+        "description": "Select the network from gno.networks that Gno transactions and queries are sent to"
+      },
+      {
+        "command": "gno.maketx.call",
+        "title": "Gno: Call Realm Function",
+        "description": "Call a crossing function of the realm of the active file on the selected network"
+      },
+      {
+        "command": "gno.maketx.run",
+        "title": "Gno: Run Script On Chain",
+        "description": "Run the main function of the active file on the selected network with gnokey maketx run"
+      },
+      {
+        "command": "gno.query.eval",
+        "title": "Gno: Evaluate Expression In Realm",
+        "description": "Evaluate an expression, such as Counter(), in the realm of the active file on the selected network"
+      },
+      {
+        "command": "gno.query.render",
+        "title": "Gno: Query Render",
+        "description": "Show the Render output of the realm of the active file on the selected network"
+      },
+      {
+        "command": "gno.gnodev.start",
+        "title": "Gno: Start gnodev",
+        "description": "Start gnodev in the directory of the active file and open gnoweb",
+        "icon": "$(play-circle)"
+      },
+      {
+        "command": "gno.gnodev.stop",
+        "title": "Gno: Stop gnodev",
+        "description": "Stop gnodev and close gnoweb",
+        "icon": "$(stop-circle)"
+      },
+      {
+        "command": "gno.gnodev.reload",
+        "title": "Gno: Reload gnodev Packages",
+        "description": "Reload the packages loaded by gnodev",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gno.gnodev.reset",
+        "title": "Gno: Reset gnodev Realms State",
+        "description": "Reload the packages and reset the realms state",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "gno.gnodev.openExternal",
+        "title": "Gno: Open gnoweb in Browser",
+        "description": "Open the gnoweb served by gnodev in the external browser",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "gno.render.preview",
+        "title": "Gno: Preview Render",
+        "description": "Preview the Render output of the realm of the active file in gnoweb, starting gnodev if needed",
+        "icon": "$(open-preview)"
       }
     ],
     "breakpoints": [
       {
         "language": "gno"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "gno",
+        "label": "Gno",
+        "languages": [
+          "gno"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Gno file or package directory to run with `gno run`.",
+                "default": "${fileDirname}"
+              },
+              "expr": {
+                "type": "string",
+                "description": "Expression to evaluate, passed to `gno run -expr`. Defaults to `main()`."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Working directory of the gno process. Defaults to the program directory."
+              },
+              "env": {
+                "type": "object",
+                "description": "Environment variables added to the gno process.",
+                "default": {}
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Pause before running the program.",
+                "default": false
+              },
+              "gnoPath": {
+                "type": "string",
+                "description": "Path of the gno binary. Defaults to the gno binary found by the extension."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "gno",
+            "request": "launch",
+            "name": "Debug Gno package",
+            "program": "${fileDirname}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Gno: Debug package",
+            "description": "Debug the package of the active file with gno run",
+            "body": {
+              "type": "gno",
+              "request": "launch",
+              "name": "Debug Gno package",
+              "program": "^\"\\${fileDirname}\""
+            }
+          },
+          {
+            "label": "Gno: Debug expression",
+            "description": "Debug an expression evaluated in a package, such as a realm Render call",
+            "body": {
+              "type": "gno",
+              "request": "launch",
+              "name": "Debug Gno expression",
+              "program": "^\"\\${fileDirname}\"",
+              "expr": "Render(\"\")"
+            }
+          }
+        ]
       }
     ],
     "configuration": {
@@ -287,6 +433,13 @@
           "type": "boolean",
           "default": true,
           "description": "Specifies whether to show the Welcome experience on first install"
+        },
+        "gno.toolsEnvVars": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "default": {},
+          "description": "Environment variables passed to Gno tools.",
+          "scope": "resource"
         },
         "gno.makeTx": {
           "type": "object",
@@ -303,7 +456,7 @@
             },
             "gasWanted": {
               "type": "string",
-              "default": "2000000",
+              "default": "4000000",
               "description": "Gas wanted for transaction"
             }
           },
@@ -316,10 +469,46 @@
           "description": "Configuration for Gno blockchain transactions",
           "scope": "resource"
         },
-        "gno.editorContextMenuCommands.addPackage": {
-          "type": "boolean",
-          "default": true,
-          "description": "If true, adds command to add package to the Gno blockchain to the editor context menu"
+        "gno.networks": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "remote": {
+                "type": "string",
+                "description": "RPC address of a node of the network, such as `127.0.0.1:26657`."
+              },
+              "chainId": {
+                "type": "string",
+                "description": "Chain ID of the network, such as `dev`."
+              },
+              "gnoweb": {
+                "type": "string",
+                "pattern": "^https?://",
+                "description": "Gnoweb base URL for package source links, such as http://127.0.0.1:8888. Defaults to https://gno.land when omitted."
+              }
+            },
+            "required": [
+              "remote",
+              "chainId"
+            ],
+            "additionalProperties": false
+          },
+          "default": {
+            "local": {
+              "remote": "127.0.0.1:26657",
+              "chainId": "dev",
+              "gnoweb": "http://127.0.0.1:8888"
+            }
+          },
+          "markdownDescription": "Networks that Gno transactions and queries are sent to, by name. The default `local` network is the node started by gnodev, and can be changed by defining `local` here. Select a network with `#gno.network#` or the **Gno: Select Network** command. Set each network’s `gnoweb` base URL for package source links; it falls back to https://gno.land when omitted.",
+          "scope": "window"
+        },
+        "gno.network": {
+          "type": "string",
+          "default": "local",
+          "markdownDescription": "Name of the network in `#gno.networks#` used by chain commands such as **Gno Add Package To Chain**. The default `local` network is the node started by gnodev.",
+          "scope": "window"
         },
         "gno.disableConcurrentTests": {
           "type": "boolean",
@@ -369,51 +558,14 @@
         "gno.formatTool": {
           "type": "string",
           "default": "default",
-          "markdownDescription": "When the language server is enabled and one of `default`/`gofumpt` is chosen, the language server will handle formatting. If `custom` tool is selected, the extension will use the `customFormatter` tool in the `#go.alternateTools#` section.",
+          "markdownDescription": "Formatter to use. When the language server is enabled, it handles formatting.",
           "scope": "resource",
           "enum": [
-            "default",
-            "gofumpt"
+            "default"
           ],
           "markdownEnumDescriptions": [
-            "If the language server is enabled, format via the language server, which already gofumpt.",
-            "Formats the file according to the standard Gno style. (not applicable when the language server is enabled)",
-            "Organizes imports and formats the file with gofumpt. (not applicable when the language server is enabled)",
-            "See https://github.com/mvdan/gofumpt."
+            "Formats the file according to the standard Gno style."
           ]
-        },
-        "gno.inferGopath": {
-          "type": "boolean",
-          "default": false,
-          "description": "Infer GOPATH from the workspace root. This is ignored when using Go Modules.",
-          "scope": "resource"
-        },
-        "gno.gopath": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "description": "Specify GOPATH here to override the one that is set as environment variable. The inferred GOPATH from workspace root overrides this, if go.inferGopath is set to true.",
-          "scope": "machine-overridable"
-        },
-        "gno.toolsGopath": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "description": "Location to install the Go tools that the extension depends on if you don't want them in your GOPATH.",
-          "scope": "machine-overridable"
-        },
-        "gno.goroot": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "description": "Specifies the GOROOT to use when no environment variable is set.",
-          "scope": "machine-overridable"
         },
         "gno.testOnSave": {
           "type": "boolean",
@@ -467,6 +619,39 @@
           "description": "Open the test output terminal when a test run is started.",
           "scope": "window"
         },
+        "gno.gnodev.flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Flags to pass to gnodev (e.g. [\"-paths\", \"gno.land/r/demo/foo\"]). `-log-format json` is always added.",
+          "scope": "resource"
+        },
+        "gno.gnodev.openBrowser": {
+          "type": "string",
+          "enum": [
+            "none",
+            "current",
+            "beside",
+            "external"
+          ],
+          "enumDescriptions": [
+            "Do not open gnoweb",
+            "Open gnoweb in the active editor group",
+            "Open gnoweb beside the active editor group",
+            "Open gnoweb in the external browser"
+          ],
+          "default": "beside",
+          "description": "Controls how gnoweb opens when gnodev starts.",
+          "scope": "resource"
+        },
+        "gno.gnodev.displayButton": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the gnodev start/stop button in the editor title bar of Gno files.",
+          "scope": "window"
+        },
         "gno.useLanguageServer": {
           "type": "boolean",
           "default": true,
@@ -513,11 +698,23 @@
               "type": "boolean",
               "default": true,
               "description": "If true, enables code lens for running and debugging tests"
+            },
+            "render": {
+              "type": "boolean",
+              "default": true,
+              "description": "If true, enables code lens for previewing the Render output of realms"
+            },
+            "call": {
+              "type": "boolean",
+              "default": true,
+              "description": "If true, enables code lens for calling crossing functions of realms"
             }
           },
           "additionalProperties": false,
           "default": {
-            "runtest": true
+            "runtest": true,
+            "render": true,
+            "call": true
           },
           "description": "Feature level setting to enable/disable code lens for references and run/debug tests",
           "scope": "resource"
@@ -544,6 +741,16 @@
               "type": "boolean",
               "default": true,
               "description": "If true, adds command to import a package to the editor context menu"
+            },
+            "addPackage": {
+              "type": "boolean",
+              "default": true,
+              "description": "If true, adds command to add package to the Gno blockchain to the editor context menu"
+            },
+            "realm": {
+              "type": "boolean",
+              "default": true,
+              "description": "If true, adds commands to call realm functions, run scripts, and query realms on the selected network to the editor context menu"
             }
           },
           "additionalProperties": false,
@@ -551,7 +758,9 @@
             "fillStruct": false,
             "testAtCursor": true,
             "testFile": false,
-            "addImport": true
+            "addImport": true,
+            "addPackage": true,
+            "realm": true
           },
           "description": "Experimental Feature: Enable/Disable entries from the context menu in the editor.",
           "scope": "resource"
@@ -1056,7 +1265,7 @@
             },
             "ui.documentation.linkTarget": {
               "type": "string",
-              "markdownDescription": "linkTarget controls where documentation links go.\nIt might be one of:\n\n* `\"godoc.org\"`\n* `\"pkg.go.dev\"`\n\nIf company chooses to use its own `godoc.org`, its address can be used as well.\n\nModules matching the GOPRIVATE environment variable will not have\ndocumentation links in hover.\n",
+              "markdownDescription": "Base domain used by gnopls for documentation links. On-chain `gno.land/r/...` and `gno.land/p/...` links open the source page on the selected network’s `gnoweb` URL in `#gno.networks#`. Modules matching GOPRIVATE have no hover links.",
               "default": "pkg.go.dev",
               "scope": "resource"
             },
@@ -1163,12 +1372,68 @@
         {
           "command": "gno.test.refresh",
           "when": "false"
+        },
+        {
+          "command": "gno.gnodev.stop",
+          "when": "gno.gnodev.running"
+        },
+        {
+          "command": "gno.gnodev.reload",
+          "when": "gno.gnodev.running"
+        },
+        {
+          "command": "gno.gnodev.reset",
+          "when": "gno.gnodev.running"
+        },
+        {
+          "command": "gno.gnodev.openExternal",
+          "when": "gno.gnodev.running"
+        },
+        {
+          "command": "gno.render.preview",
+          "when": "resourceLangId == gno"
+        },
+        {
+          "command": "gno.maketx.call",
+          "when": "resourceLangId == gno"
+        },
+        {
+          "command": "gno.maketx.run",
+          "when": "resourceLangId == gno"
+        },
+        {
+          "command": "gno.query.eval",
+          "when": "resourceLangId == gno"
+        },
+        {
+          "command": "gno.query.render",
+          "when": "resourceLangId == gno"
         }
       ],
       "editor/context": [
         {
           "when": "editorTextFocus && config.gno.editorContextMenuCommands.addPackage && resourceLangId == gno",
           "command": "gno.maketx.addpkg",
+          "group": "Gno group 1"
+        },
+        {
+          "when": "editorTextFocus && config.gno.editorContextMenuCommands.realm && resourceLangId == gno",
+          "command": "gno.maketx.call",
+          "group": "Gno group 1"
+        },
+        {
+          "when": "editorTextFocus && config.gno.editorContextMenuCommands.realm && resourceLangId == gno",
+          "command": "gno.maketx.run",
+          "group": "Gno group 1"
+        },
+        {
+          "when": "editorTextFocus && config.gno.editorContextMenuCommands.realm && resourceLangId == gno",
+          "command": "gno.query.eval",
+          "group": "Gno group 1"
+        },
+        {
+          "when": "editorTextFocus && config.gno.editorContextMenuCommands.realm && resourceLangId == gno",
+          "command": "gno.query.render",
           "group": "Gno group 1"
         },
         {
@@ -1197,6 +1462,33 @@
           "command": "gno.test.refresh",
           "when": "testId in gno.tests",
           "group": "inline"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "gno.gnodev.start",
+          "when": "config.gno.gnodev.displayButton && !gno.gnodev.running && (resourceLangId == gno || resourceFilename == gnomod.toml)",
+          "group": "navigation"
+        },
+        {
+          "command": "gno.gnodev.stop",
+          "when": "config.gno.gnodev.displayButton && gno.gnodev.running && (resourceLangId == gno || resourceFilename == gnomod.toml || activeWebviewPanelId == 'gno.gnodev')",
+          "group": "navigation"
+        },
+        {
+          "command": "gno.gnodev.reload",
+          "when": "activeWebviewPanelId == 'gno.gnodev'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gno.gnodev.reset",
+          "when": "activeWebviewPanelId == 'gno.gnodev'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gno.gnodev.openExternal",
+          "when": "activeWebviewPanelId == 'gno.gnodev'",
+          "group": "navigation@3"
         }
       ]
     },
@@ -1258,5 +1550,10 @@
         }
       }
     ]
+  },
+  "overrides": {
+    "vscode-languageclient": {
+      "minimatch": "^11.0.4"
+    }
   }
 }

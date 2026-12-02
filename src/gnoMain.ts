@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unused-vars */
-/* eslint-disable @typescript-eslint/no-explicit-any */
 /*---------------------------------------------------------
  * Copyright (C) Microsoft Corporation. All rights reserved.
  * Modification copyright 2020 The Go Authors. All rights reserved.
@@ -10,7 +8,7 @@
 
 import { getGnoConfig, initExtensionInfo } from './config';
 import { notifyIfGeneratedFile, removeTestStatus } from './gnoCheck';
-import { setGOROOTEnvVar, toolExecutionEnvironment } from './gnoEnv';
+import { toolExecutionEnvironment } from './gnoEnv';
 import {
 	chooseGoEnvironment,
 	offerToInstallLatestGoVersion,
@@ -31,6 +29,16 @@ import { GO111MODULE, goModInit } from './gnoModules';
 import { GoRunTestCodeLensProvider } from './gnoRunTestCodelens';
 import { disposeGoStatusBar, expandGoStatusBar, updateGoStatusBar } from './gnoStatus';
 import {
+	openGnodevExternal,
+	previewRender,
+	reloadGnodev,
+	resetGnodev,
+	setupRenderPreview,
+	startGnodev,
+	stopGnodev
+} from './gnodev/gnodev';
+import { selectNetwork, setupNetworkStatusBar } from './gnoNetwork';
+import {
 	getFromGlobalState,
 	resetGlobalState,
 	resetWorkspaceState,
@@ -39,11 +47,9 @@ import {
 	updateGlobalState
 } from './stateUtils';
 import { cancelRunningTests, showTestOutput } from './testUtils';
-import { cleanupTempDir, getBinPath, getToolsGopath } from './util';
-import { clearCacheForTools } from './utils/pathUtils';
+import { cleanupTempDir, getBinPath } from './util';
 import { WelcomePanel } from './welcome';
 import vscode = require('vscode');
-import { getFormatTool } from './language/legacy/gnoFormat';
 import { ExtensionAPI } from './export';
 import extensionAPI from './extensionAPI';
 import { GoTestExplorer, isVscodeTestingAPIAvailable } from './gnoTest/explore';
@@ -53,6 +59,8 @@ import { GoExtensionContext } from './context';
 import * as commands from './commands';
 import { GoTaskProvider } from './gnoTaskProvider';
 import { addPackage } from './gnoAddPkg';
+import { callRealmFunction, evalRealm, queryRender, runScript, setupCallCodeLens } from './gnoRealm';
+import { registerGnoDebugger } from './gnoDebug';
 
 const goCtx: GoExtensionContext = {};
 
@@ -64,6 +72,7 @@ interface ExtensionTestAPI {
 export async function activate(ctx: vscode.ExtensionContext): Promise<ExtensionAPI | ExtensionTestAPI | undefined> {
 	// Initialize the global extension info instance
 	initExtensionInfo(ctx);
+	goCtx.logUri = ctx.logUri;
 
 	if (process.env['VSCODE_GNO_IN_TEST'] === '1') {
 		// TODO: VSCODE_GNO_IN_TEST was introduced long before we learned about
@@ -84,16 +93,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<ExtensionA
 	const cfg = getGnoConfig();
 	WelcomePanel.activate(ctx, goCtx);
 
-	const configGOROOT = getGnoConfig()['gnoroot'];
-	if (configGOROOT) {
-		// We don't support unsetting go.goroot because we don't know whether
-		// !configGOROOT case indicates the user wants to unset process.env['GOROOT']
-		// or the user wants the extension to use the current process.env['GOROOT'] value.
-		// TODO(hyangah): consider utilizing an empty value to indicate unset?
-		await setGOROOTEnvVar(configGOROOT);
-	}
-
-	await updateGoVarsFromConfig(goCtx);
+	// Without gno, it rejects after suggesting to install it. The rest of the
+	// extension still activates.
+	await updateGoVarsFromConfig(goCtx).catch(() => undefined);
 
 	const registerCommand = commands.createRegisterCommand(ctx, goCtx);
 	registerCommand('gno.languageserver.restart', commands.startLanguageServer);
@@ -102,22 +104,18 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<ExtensionA
 	await maybeInstallImportantTools(cfg.get('alternateTools'));
 	await commands.startLanguageServer(ctx, goCtx)(RestartReason.ACTIVATION);
 
-	suggestUpdates();
-	offerToInstallLatestGoVersion(ctx);
+	void suggestUpdates();
+	void offerToInstallLatestGoVersion(ctx);
 
 	registerCommand('gno.builds.run', commands.runBuilds);
 	registerCommand('gno.environment.status', expandGoStatusBar);
 
 	GoRunTestCodeLensProvider.activate(ctx, goCtx);
 
-	goCtx.buildDiagnosticCollection = vscode.languages.createDiagnosticCollection('gno');
-	ctx.subscriptions.push(goCtx.buildDiagnosticCollection);
 	goCtx.lintDiagnosticCollection = vscode.languages.createDiagnosticCollection(
 		lintDiagnosticCollectionName(getGnoConfig()['lintTool'])
 	);
 	ctx.subscriptions.push(goCtx.lintDiagnosticCollection);
-	goCtx.vetDiagnosticCollection = vscode.languages.createDiagnosticCollection('go-vet');
-	ctx.subscriptions.push(goCtx.vetDiagnosticCollection);
 
 	registerCommand('gno.gnopath', commands.getCurrentGoPath);
 	registerCommand('gno.gnoroot', commands.getCurrentGoRoot);
@@ -125,6 +123,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<ExtensionA
 	registerCommand('gno.test.cursor', commands.testAtCursor('test'));
 	registerCommand('gno.test.cursorOrPrevious', commands.testAtCursorOrPrevious('test'));
 	registerCommand('gno.test.file', commands.testCurrentFile());
+	registerCommand('gno.test.package', commands.testCurrentPackage());
 	registerCommand('gno.test.workspace', commands.testWorkspace);
 	registerCommand('gno.test.previous', commands.testPrevious);
 	registerCommand('gno.test.showOutput', () => showTestOutput);
@@ -134,6 +133,20 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<ExtensionA
 	registerCommand('gno.add.package.workspace', addImportToWorkspace);
 	registerCommand('gno.tools.install', commands.installTools);
 	registerCommand('gno.maketx.addpkg', addPackage());
+	registerCommand('gno.network.select', selectNetwork);
+	registerCommand('gno.maketx.call', callRealmFunction);
+	registerCommand('gno.maketx.run', runScript);
+	registerCommand('gno.query.eval', evalRealm);
+	registerCommand('gno.query.render', queryRender);
+	setupCallCodeLens(ctx);
+	setupNetworkStatusBar(ctx);
+	registerCommand('gno.gnodev.start', startGnodev);
+	registerCommand('gno.gnodev.stop', () => stopGnodev);
+	registerCommand('gno.gnodev.reload', reloadGnodev);
+	registerCommand('gno.gnodev.reset', resetGnodev);
+	registerCommand('gno.gnodev.openExternal', openGnodevExternal);
+	registerCommand('gno.render.preview', previewRender);
+	setupRenderPreview(ctx);
 
 	if (isVscodeTestingAPIAvailable && cfg.get<boolean>('testExplorer.enable')) {
 		GoTestExplorer.setup(ctx, goCtx);
@@ -142,6 +155,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<ExtensionA
 	GoExplorerProvider.setup(ctx);
 
 	registerCommand('gno.debug.startSession', commands.startDebugSession);
+	registerGnoDebugger(ctx);
 	registerCommand('gno.show.commands', commands.showCommands);
 	registerCommand('gno.lint.workspace', lintCode('workspace'));
 	registerCommand('gno.lint.file', lintCode('file'));
@@ -173,7 +187,8 @@ export function deactivate() {
 		cancelRunningTests(),
 		killRunningPprof(),
 		Promise.resolve(cleanupTempDir()),
-		Promise.resolve(disposeGoStatusBar())
+		Promise.resolve(disposeGoStatusBar()),
+		stopGnodev()
 	]);
 }
 
@@ -190,29 +205,14 @@ function addOnDidChangeConfigListeners(ctx: vscode.ExtensionContext) {
 			}
 			const updatedGoConfig = getGnoConfig();
 
-			if (e.affectsConfiguration('gno.gnoroot')) {
-				const configGOROOT = updatedGoConfig['gnoroot'];
-				if (configGOROOT) {
-					await setGOROOTEnvVar(configGOROOT);
-				}
-			}
 			if (
-				e.affectsConfiguration('gno.gnoroot') ||
 				e.affectsConfiguration('gno.alternateTools') ||
-				e.affectsConfiguration('gno.gnopath') ||
 				e.affectsConfiguration('gno.toolsEnvVars') ||
 				e.affectsConfiguration('gno.testEnvFile')
 			) {
-				updateGoVarsFromConfig(goCtx);
-			}
-			// If there was a change in "toolsGopath" setting, then clear cache for go tools
-			if (getToolsGopath() !== getToolsGopath(false)) {
-				clearCacheForTools();
+				void updateGoVarsFromConfig(goCtx);
 			}
 
-			if (e.affectsConfiguration('gno.formatTool')) {
-				checkToolExists(getFormatTool(updatedGoConfig));
-			}
 			if (e.affectsConfiguration('gno.lintTool')) {
 				checkToolExists(updatedGoConfig['lintTool']);
 			}
@@ -295,7 +295,7 @@ function addOnChangeActiveTextEditorListeners(ctx: vscode.ExtensionContext) {
 	[updateGoStatusBar].forEach((listener) => {
 		// Call the listeners on initilization for current active text editor
 		if (vscode.window.activeTextEditor) {
-			listener(vscode.window.activeTextEditor);
+			void listener(vscode.window.activeTextEditor);
 		}
 		vscode.window.onDidChangeActiveTextEditor(listener, null, ctx.subscriptions);
 	});
@@ -303,7 +303,7 @@ function addOnChangeActiveTextEditorListeners(ctx: vscode.ExtensionContext) {
 
 function checkToolExists(tool: string) {
 	if (tool === getBinPath(tool)) {
-		promptForMissingTool(tool);
+		void promptForMissingTool(tool);
 	}
 }
 

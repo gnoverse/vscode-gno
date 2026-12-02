@@ -28,12 +28,8 @@ export function setGlobalState(state: vscode.Memento) {
 	globalState = state;
 }
 
-export function getGlobalState() {
-	return globalState;
-}
-
 export const resetGlobalState: CommandFactory = () => () => {
-	resetStateQuickPick(globalState, updateGlobalState);
+	void resetStateQuickPick(globalState, updateGlobalState);
 };
 
 export function getFromWorkspaceState(key: string, defaultValue?: any) {
@@ -54,12 +50,8 @@ export function setWorkspaceState(state: vscode.Memento) {
 	workspaceState = state;
 }
 
-export function getWorkspaceState(): vscode.Memento {
-	return workspaceState;
-}
-
 export const resetWorkspaceState: CommandFactory = () => () => {
-	resetStateQuickPick(workspaceState, updateWorkspaceState);
+	void resetStateQuickPick(workspaceState, updateWorkspaceState);
 };
 
 export function getMementoKeys(state: vscode.Memento): string[] {

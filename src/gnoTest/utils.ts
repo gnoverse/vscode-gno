@@ -5,23 +5,28 @@
 import * as vscode from 'vscode';
 import { GoTestResolver } from './resolve';
 
-// GoTestKind indicates the Go construct represented by a test item.
-//
-// - A 'module' is a folder that contains a go.mod file
-// - A 'workspace' is a VSCode workspace folder that contains .go files outside
-//   of a module
-// - A 'package' is a folder that contains .go files (and is not a module)
-// - A 'file' is a file ending with _test.go
-// - A 'test' is a Go test, e.g. func TestXxx(t *testing.T)
-// - A 'benchmark' is a Go benchmark, e.g. func BenchmarkXxx(t *testing.B)
-// - A 'fuzz' is a Fuzz test, e.g., func TestFuzz(f *testing.F)
-// - An 'example' is a Go example, e.g. func ExampleXxx()
-//
-// The top-level test item for a workspace folder is always either a module or a
-// workspace. If the user opens a file (containing tests) that is not contained
-// within any workspace folder, a top-level package will be created as a parent
-// of that file.
-export type GoTestKind = 'module' | 'workspace' | 'package' | 'file' | 'test' | 'benchmark' | 'fuzz' | 'example';
+/**
+ * GoTestKind indicates the Go construct represented by a test item.
+ *
+ * - A 'module' is a folder that contains a go.mod file
+ * - A 'workspace' is a VSCode workspace folder that contains .go files outside
+ *   of a module
+ * - A 'package' is a folder that contains .go files (and is not a module)
+ * - A 'file' is a file ending with _test.go
+ * - A 'test' is a Go test, e.g. func TestXxx(t *testing.T)
+ * - A 'benchmark' is a Go benchmark, e.g. func BenchmarkXxx(t *testing.B)
+ * - A 'fuzz' is a Fuzz test, e.g., func TestFuzz(f *testing.F)
+ * - An 'example' is a Go example, e.g. func ExampleXxx()
+ * - A 'filetest' is the main function of a *_filetest.gno file, which runs as
+ *   a whole
+ *
+ * The top-level test item for a workspace folder is always either a module or a
+ * workspace. If the user opens a file (containing tests) that is not contained
+ * within any workspace folder, a top-level package will be created as a parent
+ * of that file.
+ */
+export type GoTestKind =
+	'module' | 'workspace' | 'package' | 'file' | 'test' | 'benchmark' | 'fuzz' | 'example' | 'filetest';
 
 export class GoTest {
 	// Constructs an ID for an item. The ID of a test item consists of the URI
@@ -64,8 +69,10 @@ export function isInTest() {
 export type FileSystem = Pick<vscode.FileSystem, 'readFile' | 'readDirectory'>;
 
 // The subset of vscode.workspace that is used by the test explorer.
-export interface Workspace
-	extends Pick<typeof vscode.workspace, 'workspaceFolders' | 'getWorkspaceFolder' | 'textDocuments'> {
+export interface Workspace extends Pick<
+	typeof vscode.workspace,
+	'workspaceFolders' | 'getWorkspaceFolder' | 'textDocuments'
+> {
 	// use custom FS type
 	readonly fs: FileSystem;
 
@@ -117,13 +124,35 @@ export function disposeIfEmpty(resolver: GoTestResolver, item: vscode.TestItem |
 	disposeIfEmpty(resolver, item.parent);
 }
 
-// The 'name' group captures the module name, and the unnamed group ignores any comment that might follow the name.
-const moduleNameRegex = /^module.(?<name>.*?)(?:\s|\/\/|$)/mu;
+/**
+ * Matches the module path in both `module foo` in gno.mod
+ * and `module = "foo"` in gnomod.toml, without a comment that may follow.
+ */
+const moduleNameRegex = /^[ \t]*module(?:[ \t]*=[ \t]*|[ \t]+)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s#"'=]+))/mu;
 
 export function findModuleName(goModContent: string): string {
 	const match = goModContent.toString().match(moduleNameRegex);
 	if (match === null) {
-		throw new Error('failed to find module name in gno.mod');
+		throw new Error('failed to find module name in gnomod.toml or gno.mod');
 	}
-	return match.groups?.name ?? '';
+	return match[1] ?? match[2] ?? match[3];
+}
+
+/** Reports whether `fileName` is a Gno test or filetest. */
+export function isGnoTestFile(fileName: string): boolean {
+	return /_(file)?test\.gno$/.test(fileName);
+}
+
+/** Search from the starting directory through the inclusive boundary, or the filesystem root. */
+export async function findAncestor(
+	dir: vscode.Uri,
+	matches: (dir: vscode.Uri) => Promise<unknown>,
+	boundary?: vscode.Uri
+): Promise<vscode.Uri | undefined> {
+	for (;;) {
+		if (await matches(dir)) return dir;
+		const parent = vscode.Uri.joinPath(dir, '..');
+		if (dir.path === parent.path || dir.path === boundary?.path) return undefined;
+		dir = parent;
+	}
 }

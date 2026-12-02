@@ -4,7 +4,6 @@
  *--------------------------------------------------------*/
 import {
 	CancellationToken,
-	DebugSession,
 	Location,
 	OutputChannel,
 	Position,
@@ -27,9 +26,7 @@ import { dispose, forEachAsync, GoTest, Workspace } from './utils';
 import { GoTestProfiler, ProfilingOptions } from './profile';
 import { GoExtensionContext } from '../context';
 import path = require('path');
-import { escapeRegExp } from '../subTestUtils';
-
-let debugSessionID = 0;
+import { GnoTestOutputParser } from './gnoTestOutput';
 
 type CollectedTest = { item: TestItem; explicitlyIncluded?: boolean };
 
@@ -54,7 +51,10 @@ class TestRunOutput implements OutputChannel {
 	readonly name: string;
 	readonly lines: string[] = [];
 
-	constructor(private run: TestRun) {
+	constructor(
+		private run: TestRun,
+		private onLine?: (line: string) => void
+	) {
 		this.name = `Test run at ${new Date()}`;
 	}
 
@@ -65,10 +65,11 @@ class TestRunOutput implements OutputChannel {
 	appendLine(value: string) {
 		this.lines.push(value);
 		this.run.appendOutput(value + '\r\n');
+		this.onLine?.(value);
 	}
 
 	clear() {}
-	// eslint-disable-next-line @typescript-eslint/no-unused-vars
+
 	show(...args: unknown[]) {}
 	hide() {}
 	dispose() {}
@@ -84,7 +85,7 @@ export class GoTestRunner {
 		private readonly profiler: GoTestProfiler
 	) {
 		ctrl.createRunProfile(
-			'Go',
+			'Gno',
 			TestRunProfileKind.Run,
 			async (request, token) => {
 				try {
@@ -97,133 +98,6 @@ export class GoTestRunner {
 			},
 			true
 		);
-
-		ctrl.createRunProfile(
-			'Gno (Debug)',
-			TestRunProfileKind.Debug,
-			async (request, token) => {
-				try {
-					await this.debug(request, token);
-				} catch (error) {
-					const m = 'Failed to debug tests';
-					outputChannel.error(`${m}: ${error}`);
-					await vscode.window.showErrorMessage(m);
-				}
-			},
-			true
-		);
-
-		const pprof = ctrl.createRunProfile(
-			'Gno (Profile)',
-			TestRunProfileKind.Run,
-			async (request, token) => {
-				try {
-					await this.run(request, token, this.profiler.options);
-				} catch (error) {
-					const m = 'Failed to execute tests';
-					outputChannel.error(`${m}: ${error}`);
-					await vscode.window.showErrorMessage(m);
-				}
-			},
-			false
-		);
-
-		pprof.configureHandler = async () => {
-			const state = await this.profiler.configure();
-			if (!state) return;
-			this.profiler.options = state;
-		};
-	}
-
-	async debug(request: TestRunRequest, token?: CancellationToken) {
-		if (!request.include) {
-			await vscode.window.showErrorMessage('The Gno test explorer does not support debugging multiple tests');
-			return;
-		}
-
-		const collected = new Map<TestItem, CollectedTest[]>();
-		const files = new Set<TestItem>();
-		for (const item of request.include) {
-			await this.collectTests(item, true, request.exclude || [], collected, files);
-		}
-
-		const tests = Array.from(collected.values()).reduce((a, b) => a.concat(b), []);
-		if (tests.length > 1) {
-			await vscode.window.showErrorMessage('The Gno test explorer does not support debugging multiple tests');
-			return;
-		}
-
-		const test = tests[0].item;
-		const { kind, name = '' } = GoTest.parseId(test.id);
-		if (!test.uri) return;
-		const doc = await vscode.workspace.openTextDocument(test.uri);
-		await doc.save();
-
-		const goConfig = getGnoConfig(test.uri);
-		/*const { testFunctions, suiteToTest } = await getTestFunctionsAndTestSuite(
-			kind === 'benchmark',
-			this.goCtx,
-			doc
-		);*/
-
-		// TODO Can we get output from the debug session, in order to check for
-		// run/pass/fail events?
-
-		const id = `debug #${debugSessionID++} ${name}`;
-		const subs: vscode.Disposable[] = [];
-		const sessionPromise = new Promise<DebugSession | null>((resolve) => {
-			subs.push(
-				vscode.debug.onDidStartDebugSession((s) => {
-					if (s.configuration.sessionID === id) {
-						resolve(s);
-						subs.forEach((s) => s.dispose());
-					}
-				})
-			);
-
-			if (token) {
-				subs.push(
-					token.onCancellationRequested(() => {
-						resolve(null);
-						subs.forEach((s) => s.dispose());
-					})
-				);
-			}
-		});
-
-		const run = this.ctrl.createTestRun(request, `Debug ${name}`);
-		//if (!testFunctions) return;
-		//const started = await debugTestAtCursor(doc, escapeSubTestName(name), testFunctions, suiteToTest, goConfig, id);
-
-		/*if (!started) {
-			subs.forEach((s) => s.dispose());
-			run.end();
-			return;
-		}*/
-
-		const session = await sessionPromise;
-		if (!session) {
-			run.end();
-			return;
-		}
-
-		token?.onCancellationRequested(() => vscode.debug.stopDebugging(session));
-
-		await new Promise<void>((resolve) => {
-			const sub = vscode.debug.onDidTerminateDebugSession(didTerminateSession);
-
-			token?.onCancellationRequested(() => {
-				resolve();
-				sub.dispose();
-			});
-
-			function didTerminateSession(s: DebugSession) {
-				if (s.id !== session?.id) return;
-				resolve();
-				sub.dispose();
-			}
-		});
-		run.end();
 	}
 
 	// Execute tests - TestController.runTest callback
@@ -279,20 +153,6 @@ export class GoTestRunner {
 			const goConfig = getGnoConfig(pkg.uri);
 			const flags = getTestFlags(goConfig);
 			const includeBench = getGnoConfig(pkg.uri).get('testExplorer.alwaysRunBenchmarks');
-
-			// If any of the tests are test suite methods, add all test functions that call `suite.Run`
-			const hasTestMethod = items.some(({ item }) => this.resolver.isTestMethod.has(item));
-			if (hasTestMethod) {
-				const add: TestItem[] = [];
-				pkg.children.forEach((file) => {
-					file.children.forEach((test) => {
-						if (!this.resolver.isTestSuiteFunc.has(test)) return;
-						if (items.some(({ item }) => item === test)) return;
-						add.push(test);
-					});
-				});
-				items.push(...add.map((item) => ({ item })));
-			}
 
 			// Separate tests and benchmarks and mark them as queued for execution.
 			// Clear any sub tests/benchmarks generated by a previous run.
@@ -423,9 +283,11 @@ export class GoTestRunner {
 			}
 		}
 
-		const { name } = GoTest.parseId(item.id);
+		const { kind, name } = GoTest.parseId(item.id);
 		if (!name) {
-			if (item.children.size === 0) {
+			// Opening a file adds only that file to its package, so a package may
+			// have children and still miss the tests of its other files.
+			if (item.children.size === 0 || kind !== 'file') {
 				await this.resolver.resolve(item);
 			}
 
@@ -468,20 +330,28 @@ export class GoTestRunner {
 		}
 
 		const complete = new Set<TestItem>();
-		const outputChannel = new TestRunOutput(run);
+		// The results are read from the verbose output of gno test.
+		const parser = new GnoTestOutputParser();
+		const consume = (events: ReturnType<GnoTestOutputParser['line']>) =>
+			events.forEach((e) => this.consumeGoTestEvent(run, functions, record, complete, concat, e));
+		const outputChannel = new TestRunOutput(run, (line) => consume(parser.line(line)));
 
+		const names = Object.keys(functions);
+		const isFiletest = (name: string) => GoTest.parseId(functions[name].id).kind === 'filetest';
 		const success = await goTest({
 			...rest,
+			flags: rest.flags.includes('-v') ? rest.flags : ['-v', ...rest.flags],
 			outputChannel,
 			dir: pkg.uri?.fsPath ?? '',
-			functions: Object.keys(functions)?.map((v) => escapeSubTestName(v))
-			//goTestOutputConsumer: rest.isBenchmark
-			//	? (e) => this.consumeGoBenchmarkEvent(run, functions, complete, e)
-			//	: (e) => this.consumeGoTestEvent(run, functions, record, complete, concat, e)
+			functions: names.filter((v) => !isFiletest(v)),
+			filetests: names.filter(isFiletest)
 		});
+		consume(parser.done());
 		if (success) {
 			if (rest.isBenchmark) {
 				this.markComplete(functions, complete, (x) => run.passed(x));
+			} else {
+				this.markComplete(functions, complete, (x) => run.skipped(x));
 			}
 			return true;
 		}
@@ -694,6 +564,7 @@ export class GoTestRunner {
 
 		let current: Location | undefined;
 		if (!test.uri) return messages;
+		const allOutput = output;
 		const dir = Uri.joinPath(test.uri, '..').fsPath;
 		// TODO(hyangah): handle panic messages specially.
 
@@ -723,27 +594,25 @@ export class GoTestRunner {
 			}
 		}
 
+		// gno does not prefix test output with a location, so show all of it at
+		// the test.
+		if (messages.length === 0 && allOutput.length > 0) {
+			const message = new TestMessage(allOutput.join(''));
+			if (test.range) {
+				message.location = new Location(test.uri, test.range.start);
+			}
+			messages.push(message);
+		}
+
 		return messages;
 	}
 
 	isBuildFailure(output: string[]): boolean {
-		const rePkg = /^# (?<pkg>[\w/.-]+)(?: \[(?<test>[\w/.-]+).test\])?/;
-
-		// TODO(firelizzard18): Add more sophisticated check for build failures?
-		return output.some((x) => rePkg.test(x));
+		// gno reports a package that failed to load or type check as
+		// `FAIL <dir> [setup failed]` and counts it in `FAIL: <n> build errors`.
+		// The `# <pkg>` header of go test is not used, as a test may print
+		// markdown such as the output of Render.
+		const re = /\[setup failed\]$|^FAIL: [1-9]\d* build errors/;
+		return output.some((x) => re.test(x));
 	}
-}
-
-// escapeSubTestName escapes regexp-like metacharacters. Unlike
-// escapeSubTestName in subTestUtils.ts, this assumes the input are
-// coming from the test explorer test items whose names are computed from
-// the actual test run, not from a hacky source code analysis so escaping
-// empty unprintable characters is not necessary here.
-function escapeSubTestName(v: string) {
-	return v?.includes('/')
-		? v
-				.split('/')
-				.map((part) => escapeRegExp(part), '')
-				.join('/')
-		: v;
 }

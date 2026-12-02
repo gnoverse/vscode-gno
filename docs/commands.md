@@ -54,6 +54,12 @@ Runs a unit test at the cursor if one is found, otherwise re-runs the last execu
 
 Runs all unit tests in the current file.
 
+### Gno: Test Package
+
+#### `gno.test.package`
+
+Runs all unit tests and filetests in the package of the current file.
+
 ### Gno Test: Refresh
 
 #### `gno.test.refresh`
@@ -108,7 +114,7 @@ Shows all commands from the Gno extension in the quick pick
 
 Run linter in the current workspace.
 
-### Gno: Initialize gno.mod
+### Gno: Initialize gnomod.toml
 
 #### `gno.run.modinit`
 
@@ -131,3 +137,69 @@ Restart the running instance of the language server
 #### `gno.maketx.addpkg`
 
 Add a package to the Gno blockchain
+
+### Gno: Select Network
+
+#### `gno.network.select`
+
+Select the network from gno.networks that Gno transactions and queries are sent to
+
+### Gno: Call Realm Function
+
+#### `gno.maketx.call`
+
+Call a crossing function of the realm of the active file on the selected network
+
+### Gno: Run Script On Chain
+
+#### `gno.maketx.run`
+
+Run the main function of the active file on the selected network with gnokey maketx run
+
+### Gno: Evaluate Expression In Realm
+
+#### `gno.query.eval`
+
+Evaluate an expression, such as Counter(), in the realm of the active file on the selected network
+
+### Gno: Query Render
+
+#### `gno.query.render`
+
+Show the Render output of the realm of the active file on the selected network
+
+### Gno: Start gnodev
+
+#### `gno.gnodev.start`
+
+Start gnodev in the directory of the active file and open gnoweb
+
+### Gno: Stop gnodev
+
+#### `gno.gnodev.stop`
+
+Stop gnodev and close gnoweb
+
+### Gno: Reload gnodev Packages
+
+#### `gno.gnodev.reload`
+
+Reload the packages loaded by gnodev
+
+### Gno: Reset gnodev Realms State
+
+#### `gno.gnodev.reset`
+
+Reload the packages and reset the realms state
+
+### Gno: Open gnoweb in Browser
+
+#### `gno.gnodev.openExternal`
+
+Open the gnoweb served by gnodev in the external browser
+
+### Gno: Preview Render
+
+#### `gno.render.preview`
+
+Preview the Render output of the realm of the active file in gnoweb, starting gnodev if needed

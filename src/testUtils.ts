@@ -1,6 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
-/* eslint-disable no-useless-escape */
-/* eslint-disable no-async-promise-executor */
+
 /* eslint-disable no-prototype-builtins */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /*---------------------------------------------------------
@@ -11,15 +10,15 @@ import cp = require('child_process');
 import path = require('path');
 import util = require('util');
 import vscode = require('vscode');
-import fs = require('fs');
 
 import { toolExecutionEnvironment } from './gnoEnv';
-import { GoDocumentSymbolProvider } from './gnoDocumentSymbols';
+import { GoplsDocumentSymbolProvider } from './gnoDocumentSymbols';
 import { getBinPath, LineBuffer, resolvePath } from './util';
 import { parseEnvFile } from './utils/envUtils';
 import { getEnvPath } from './utils/pathUtils';
 import { killProcessTree } from './utils/processUtils';
 import { GoExtensionContext } from './context';
+import { gnoTestRunPattern } from './subTestUtils';
 
 const testOutputChannel = vscode.window.createOutputChannel('Gno Tests');
 const STATUS_BAR_ITEM_NAME = 'Gno Test Cancel';
@@ -60,6 +59,10 @@ export interface TestConfig {
 	 * Specific function names to test.
 	 */
 	functions?: string[];
+	/**
+	 * Base names of `*_filetest.gno` files to test.
+	 */
+	filetests?: string[];
 	/**
 	 * Test was not requested explicitly. The output should not appear in the UI.
 	 */
@@ -108,10 +111,6 @@ export function getTestFlags(goConfig: vscode.WorkspaceConfiguration, args?: any
 	return args && args.hasOwnProperty('flags') && Array.isArray(args['flags']) ? args['flags'] : testFlags;
 }
 
-export function getTestTags(goConfig: vscode.WorkspaceConfiguration): string {
-	return goConfig['testTags'] !== null ? goConfig['testTags'] : goConfig['buildTags'];
-}
-
 /**
  * Returns all Go unit test functions in the given source file.
  *
@@ -123,7 +122,7 @@ export async function getTestFunctions(
 	doc: vscode.TextDocument,
 	token?: vscode.CancellationToken
 ): Promise<vscode.DocumentSymbol[] | undefined> {
-	const documentSymbolProvider = GoDocumentSymbolProvider(goCtx, true);
+	const documentSymbolProvider = new GoplsDocumentSymbolProvider(goCtx);
 	const symbols = await documentSymbolProvider.provideDocumentSymbols(doc);
 
 	if (!symbols || symbols.length === 0 || !symbols[0]) {
@@ -133,6 +132,15 @@ export async function getTestFunctions(
 	const children = symbols[0].children;
 
 	return children.filter((sym) => sym.kind === vscode.SymbolKind.Function && testFuncRegex.test(sym.name));
+}
+
+/**
+ * Returns the package directory of a test file. gno also reads filetests from
+ * a `filetests` directory inside the package.
+ */
+export function testPackageDir(fileName: string): string {
+	const dir = path.dirname(fileName);
+	return fileName.endsWith('_filetest.gno') && path.basename(dir) === 'filetests' ? path.dirname(dir) : dir;
 }
 
 /**
@@ -182,58 +190,42 @@ export async function goTest(testconfig: TestConfig): Promise<boolean> {
 
 	const testType = 'Tests';
 
-	// Construct the file path for testing
-	let testTarget: string;
-	if (testconfig.includeSubDirectories) {
-		testTarget = './...';
-	} else if (testconfig.functions && testconfig.functions.length > 0) {
-		const files: string[] = fs.readdirSync(testconfig.dir);
-		const testFile: string | undefined = files.find((f: string): boolean => f.endsWith('_test.gno'));
-		if (testFile) {
-			testTarget = path.join(testconfig.dir, testFile);
-		} else {
-			testTarget = testconfig.dir;
-		}
-	} else {
-		testTarget = testconfig.dir;
-	}
+	// gno test only takes package directories, so a file or function is
+	// selected with -run.
+	const testTarget = testconfig.includeSubDirectories ? './...' : '.';
 
 	const args = ['test'];
-	const outArgs = ['test'];
 
 	// Add timeout if specified
 	if (testconfig.goConfig['testTimeout'] !== '0s') {
 		args.push('-timeout', testconfig.goConfig['testTimeout']);
-		outArgs.push('-timeout', testconfig.goConfig['testTimeout']);
 	}
 
-	// Add test function filter if specified
-	if (testconfig.functions && testconfig.functions.length > 0) {
-		args.push('-run', testconfig.functions.join('|'));
-		outArgs.push('-run', testconfig.functions.join('|'));
+	const runPattern = gnoTestRunPattern(testconfig.functions, testconfig.filetests);
+	if (runPattern) {
+		args.push('-run', runPattern);
 	}
 
 	// Add the test target
 	args.push(testTarget);
-	outArgs.push(testTarget);
 
 	// Add any user specified flags
 	if (testconfig.flags) {
 		args.push(...testconfig.flags);
-		outArgs.push(...testconfig.flags);
 	}
 
-	outputChannel.appendLine(['Running tool:', goRuntimePath, ...outArgs].join(' '));
+	outputChannel.appendLine(['Running tool:', goRuntimePath, ...args].join(' '));
 	outputChannel.appendLine('');
 
 	let testResult = false;
 	try {
-		testResult = await new Promise<boolean>(async (resolve, reject) => {
+		testResult = await new Promise<boolean>((resolve, reject) => {
 			const testEnvVars = getTestEnvVars(testconfig.goConfig);
 			const tp = cp.spawn(goRuntimePath, args, {
 				env: testEnvVars,
 				cwd: testconfig.dir
 			});
+			tp.once('error', reject);
 			const outBuf = new LineBuffer();
 			const errBuf = new LineBuffer();
 
@@ -278,57 +270,6 @@ export async function goTest(testconfig: TestConfig): Promise<boolean> {
 	return testResult;
 }
 
-// computeTestCommand returns the test command argument list and extra info necessary
-// to post process the test results.
-// Exported for testing.
-
-export function computeTestCommand(
-	testconfig: TestConfig,
-	targets: string[]
-): {
-	args: Array<string>;
-	outArgs: Array<string>;
-	tmpCoverPath?: string;
-} {
-	const args: Array<string> = ['test'];
-
-	// user-specified flags
-	const argsFlagIdx = testconfig.flags?.indexOf('-args') ?? -1;
-	const userFlags = argsFlagIdx < 0 ? testconfig.flags : testconfig.flags.slice(0, argsFlagIdx);
-	const userArgsFlags = argsFlagIdx < 0 ? [] : testconfig.flags.slice(argsFlagIdx);
-
-	// flags to limit test time
-	if (testconfig.goConfig['testTimeout'] !== '0s') {
-		args.push('-timeout', testconfig.goConfig['testTimeout']);
-	}
-
-	const outArgs = args.slice(0);
-
-	if (targets.length > 4) {
-		outArgs.push('<long arguments omitted>');
-	} else {
-		outArgs.push(...targets);
-	}
-	args.push(...targets);
-
-	// ensure that user provided flags are appended last (allow use of -args ...)
-	if (args.indexOf('-run') > -1) {
-		removeRunFlag(userFlags);
-	}
-
-	args.push(...userFlags);
-	outArgs.push(...userFlags);
-
-	args.push(...userArgsFlags);
-	outArgs.push(...userArgsFlags);
-
-	return {
-		args,
-		outArgs,
-		tmpCoverPath: undefined
-	};
-}
-
 /**
  * Reveals the output channel in the UI.
  */
@@ -342,18 +283,11 @@ export function showTestOutput() {
 export function cancelRunningTests(): Thenable<boolean> {
 	return new Promise<boolean>((resolve, reject) => {
 		runningTestProcesses.forEach((tp) => {
-			killProcessTree(tp);
+			void killProcessTree(tp);
 		});
 		// All processes are now dead. Empty the array to prepare for the next run.
 		runningTestProcesses.splice(0, runningTestProcesses.length);
 		statusBarItem.hide();
 		resolve(true);
 	});
-}
-
-function removeRunFlag(flags: string[]): void {
-	const index: number = flags.indexOf('-run');
-	if (index !== -1) {
-		flags.splice(index, 2);
-	}
 }

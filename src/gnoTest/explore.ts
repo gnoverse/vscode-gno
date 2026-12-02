@@ -18,9 +18,9 @@ import {
 	WorkspaceFoldersChangeEvent
 } from 'vscode';
 import vscode = require('vscode');
-import { GoDocumentSymbolProvider } from '../gnoDocumentSymbols';
+import { GoplsDocumentSymbolProvider } from '../gnoDocumentSymbols';
 import { outputChannel } from '../gnoStatus';
-import { dispose, disposeIfEmpty, findItem, GoTest, isInTest, Workspace } from './utils';
+import { dispose, disposeIfEmpty, findItem, isGnoTestFile, GoTest, isInTest, Workspace } from './utils';
 import { GoTestResolver, ProvideSymbols } from './resolve';
 import { GoTestRunner } from './run';
 import { GoTestProfiler } from './profile';
@@ -36,14 +36,14 @@ export class GoTestExplorer {
 		if (!isVscodeTestingAPIAvailable) throw new Error('VSCode Testing API is unavailable');
 
 		const ctrl = vscode.tests.createTestController('gno', 'Gno');
-		const symProvider = GoDocumentSymbolProvider(goCtx, true);
+		const symProvider = new GoplsDocumentSymbolProvider(goCtx);
 		const inst = new this(goCtx, workspace, ctrl, context.workspaceState, (doc) =>
 			symProvider.provideDocumentSymbols(doc)
 		);
 
 		// Process already open editors
 		vscode.window.visibleTextEditors.forEach((ed) => {
-			inst.documentUpdate(ed.document);
+			void inst.documentUpdate(ed.document);
 		});
 
 		context.subscriptions.push(ctrl);
@@ -178,7 +178,7 @@ export class GoTestExplorer {
 			})
 		);
 
-		const watcher = workspace.createFileSystemWatcher('**/*_test.gno', false, true, false);
+		const watcher = workspace.createFileSystemWatcher('**/*{_test,_filetest}.gno', false, true, false);
 		context.subscriptions.push(watcher);
 		context.subscriptions.push(
 			watcher.onDidCreate(async (x) => {
@@ -298,7 +298,7 @@ export class GoTestExplorer {
 		});
 
 		if (update) {
-			this.resolver.resolve();
+			void this.resolver.resolve();
 			this.resolver.updateGoTestContext();
 		}
 	}
@@ -307,7 +307,7 @@ export class GoTestExplorer {
 
 	// Handle opened documents, document changes, and file creation.
 	private async documentUpdate(doc: TextDocument, ranges?: Range[]) {
-		if (!doc.uri.path.endsWith('_test.gno')) {
+		if (!isGnoTestFile(doc.uri.path)) {
 			return;
 		}
 

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unused-vars */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /*---------------------------------------------------------
  * Copyright (C) Microsoft Corporation. All rights reserved.
@@ -11,7 +10,7 @@ import vscode = require('vscode');
 import { CancellationToken, CodeLens, TextDocument } from 'vscode';
 import { getGnoConfig } from './config';
 import { GoBaseCodeLensProvider } from './gnoBaseCodelens';
-import { GoDocumentSymbolProvider } from './gnoDocumentSymbols';
+import { GoplsDocumentSymbolProvider } from './gnoDocumentSymbols';
 import { getTestFunctions } from './testUtils';
 import { GoExtensionContext } from './context';
 import { GO_MODE } from './gnoMode';
@@ -44,7 +43,13 @@ export class GoRunTestCodeLensProvider extends GoBaseCodeLensProvider {
 		const config = getGnoConfig(document.uri);
 		const codeLensConfig = config.get<{ [key: string]: any }>('enableCodeLens');
 		const codelensEnabled = codeLensConfig ? codeLensConfig['runtest'] : false;
-		if (!codelensEnabled || !document.fileName.endsWith('_test.gno')) {
+		if (!codelensEnabled) {
+			return [];
+		}
+		if (document.fileName.endsWith('_filetest.gno')) {
+			return this.getCodeLensForFiletest(document);
+		}
+		if (!document.fileName.endsWith('_test.gno')) {
 			return [];
 		}
 
@@ -55,8 +60,31 @@ export class GoRunTestCodeLensProvider extends GoBaseCodeLensProvider {
 		return ([] as CodeLens[]).concat(...codelenses);
 	}
 
+	/**
+	 * A filetest runs its main function and compares the result against its
+	 * directives as a whole, so the lens sits at the top of the file.
+	 */
+	private getCodeLensForFiletest(document: TextDocument): CodeLens[] {
+		const range = document.lineAt(0).range;
+		return [
+			new CodeLens(range, {
+				title: 'run filetest',
+				command: 'gno.test.cursor'
+			}),
+			new CodeLens(range, {
+				title: 'update golden',
+				command: 'gno.test.cursor',
+				arguments: [{ updateGolden: true }]
+			}),
+			new CodeLens(range, {
+				title: 'run package tests',
+				command: 'gno.test.package'
+			})
+		];
+	}
+
 	private async getCodeLensForPackage(document: TextDocument, token: CancellationToken): Promise<CodeLens[]> {
-		const documentSymbolProvider = GoDocumentSymbolProvider(this.goCtx);
+		const documentSymbolProvider = new GoplsDocumentSymbolProvider(this.goCtx);
 		const symbols = await documentSymbolProvider.provideDocumentSymbols(document);
 		if (!symbols || symbols.length === 0) {
 			return [];
@@ -99,11 +127,6 @@ export class GoRunTestCodeLensProvider extends GoBaseCodeLensProvider {
 						title: 'run test',
 						command: 'gno.test.cursor',
 						arguments: [{ functionName }]
-					}),
-					new CodeLens(f.range, {
-						title: 'debug test',
-						command: 'gno.debug.cursor',
-						arguments: [{ functionName }]
 					})
 				);
 
@@ -120,12 +143,7 @@ export class GoRunTestCodeLensProvider extends GoBaseCodeLensProvider {
 						codelens.push(
 							new CodeLens(line.range, {
 								title: 'run test',
-								command: 'gno.subtest.cursor',
-								arguments: [{ functionName, subTestName }]
-							}),
-							new CodeLens(line.range, {
-								title: 'debug test',
-								command: 'gno.debug.subtest.cursor',
+								command: 'gno.test.cursor',
 								arguments: [{ functionName, subTestName }]
 							})
 						);

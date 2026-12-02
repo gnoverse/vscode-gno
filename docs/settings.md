@@ -19,7 +19,7 @@ To view the list of settings:
 
 ### `gno.alternateTools`
 
-Alternate tools or alternate paths for the same tools used by the Go extension. Provide either absolute path or the name of the binary in `GOPATH/bin`, `GOROOT/bin` or `PATH`. Useful when you want to use wrapper script for the Go tools.
+Alternate tools or alternate paths for the same tools used by the Go extension. Provide either absolute path or the name of the binary in GOPATH/bin, GOROOT/bin or PATH. Useful when you want to use wrapper script for the Go tools.
 
 Default:
 ```
@@ -38,14 +38,8 @@ Experimental Feature: Enable/Disable entries from the context menu in the editor
 
 Default:
 ```
-map[addImport:true fillStruct:false testAtCursor:true testFile:false]
+map[addImport:true addPackage:true fillStruct:false realm:true testAtCursor:true testFile:false]
 ```
-
-### `gno.editorContextMenuCommands.addPackage`
-
-If true, adds command to add package to the Gno blockchain to the editor context menu
-
-Default: `true`
 
 ### `gno.enableCodeLens`
 
@@ -53,29 +47,41 @@ Feature level setting to enable/disable code lens for references and run/debug t
 
 Default:
 ```
-map[runtest:true]
+map[call:true render:true runtest:true]
 ```
 
 ### `gno.formatTool`
 
-When the language server is enabled and one of `default`/`gofumpt` is chosen, the language server will handle formatting. If `custom` tool is selected, the extension will use the `customFormatter` tool in the `#go.alternateTools#` section.<br/>
-Allowed Options: `default`, `gofumpt`
+Formatter to use. When the language server is enabled, it handles formatting.<br/>
+Allowed Options:
+
+* `default`: Formats the file according to the standard Gno style.
+
 
 Default: `"default"`
 
-### `gno.gopath`
+### `gno.gnodev.displayButton`
 
-Specify GOPATH here to override the one that is set as environment variable. The inferred GOPATH from workspace root overrides this, if go.inferGopath is set to true.
+Show the gnodev start/stop button in the editor title bar of Gno files.
 
-### `gno.goroot`
+Default: `true`
 
-Specifies the GOROOT to use when no environment variable is set.
+### `gno.gnodev.flags`
 
-### `gno.inferGopath`
+Flags to pass to gnodev (e.g. ["-paths", "gno.land/r/demo/foo"]). `-log-format json` is always added.
 
-Infer GOPATH from the workspace root. This is ignored when using Go Modules.
+### `gno.gnodev.openBrowser`
 
-Default: `false`
+Controls how gnoweb opens when gnodev starts.<br/>
+Allowed Options:
+
+* `none`: Do not open gnoweb
+* `current`: Open gnoweb in the active editor group
+* `beside`: Open gnoweb beside the active editor group
+* `external`: Open gnoweb in the external browser
+
+
+Default: `"beside"`
 
 ### `gno.languageServerFlags`
 
@@ -112,6 +118,21 @@ Configuration for Gno blockchain transactions
 Default:
 ```
 map[broadcast:true gasFee:1000000ugnot gasWanted:4000000]
+```
+
+### `gno.network`
+
+Name of the network in `#gno.networks#` used by chain commands such as **Gno Add Package To Chain**. The default `local` network is the node started by gnodev.
+
+Default: `"local"`
+
+### `gno.networks`
+
+Networks that Gno transactions and queries are sent to, by name. The default `local` network is the node started by gnodev, and can be changed by defining `local` here. Select a network with `#gno.network#` or the **Gno: Select Network** command. Set each network’s `gnoweb` base URL for package source links; it falls back to https://gno.land when omitted.
+
+Default:
+```
+map[local:map[chainId:dev gnoweb:http://127.0.0.1:8888 remote:127.0.0.1:26657]]
 ```
 
 ### `gno.showWelcome`
@@ -167,9 +188,14 @@ Specifies the timeout for go test in ParseDuration format.
 
 Default: `"30s"`
 
-### `gno.toolsGopath`
+### `gno.toolsEnvVars`
 
-Location to install the Go tools that the extension depends on if you don't want them in your GOPATH.
+Environment variables passed to Gno tools.
+
+Default:
+```
+map[]
+```
 
 ### `gno.toolsManagement.checkForUpdates`
 

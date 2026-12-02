@@ -251,7 +251,7 @@ export async function installTools(
 	}
 	if (missing.some((tool) => tool.isImportant)) {
 		// if we just installed important tools, update the status bar.
-		updateImportantToolsStatus(tm);
+		void updateImportantToolsStatus(tm);
 	}
 	return failures;
 }
@@ -293,7 +293,7 @@ async function installToolWithGo(
 
 	const env = Object.assign({}, envForTools);
 	const version: semver.SemVer | string | undefined | null = tool.version;
-	const importPath = getImportPathWithVersion(tool, version, goVersion);
+	const importPath = getImportPathWithVersion(tool, version);
 
 	try {
 		const goBinary = getBinPath('go');
@@ -388,7 +388,7 @@ export async function promptForMissingTool(toolName: string) {
 		// Offer the option to install all tools.
 		installOptions.push('Install All');
 	}
-	const cmd = `go install -v ${getImportPathWithVersion(tool, undefined, goVersion)}`;
+	const cmd = `go install -v ${getImportPathWithVersion(tool)}`;
 	const selected = await vscode.window.showErrorMessage(
 		`The "${tool.name}" command is not available. Run "${cmd}" to install.`,
 		...installOptions
@@ -491,7 +491,7 @@ export function updateGoVarsFromConfig(goCtx: GoExtensionContext): Promise<void>
 	if (!goRuntimePath || !path.isAbsolute(goRuntimePath)) {
 		// getBinPath returns the absolute path to the tool if it exists.
 		// Otherwise, it may return the tool name (e.g. 'go').
-		suggestDownloadGo();
+		void suggestDownloadGo();
 		return Promise.reject();
 	}
 
@@ -542,7 +542,7 @@ export function updateGoVarsFromConfig(goCtx: GoExtensionContext): Promise<void>
 					// clear pre-existing terminal PATH mutation logic set up by this extension.
 					clearGoRuntimeBaseFromPATH();
 				}
-				initGoStatusBar(goCtx);
+				void initGoStatusBar(goCtx);
 				// TODO: restart language server or synchronize with language server update.
 
 				return resolve();
@@ -791,9 +791,7 @@ export async function shouldUpdateTool(tool: Tool, toolPath: string): Promise<bo
 		return false; // failed to inspect the tool version.
 	}
 
-	const localVersion = semver.parse(moduleVersion, {
-		includePrerelease: true
-	});
+	const localVersion = semver.parse(moduleVersion);
 	if (!localVersion) {
 		// local version can't be determined. e.g. (devel)
 		return false;
@@ -823,7 +821,7 @@ export async function suggestUpdates() {
 	// without prompting.
 	const toolsManagementConfig = getGnoConfig()['toolsManagement'];
 	if (toolsManagementConfig && toolsManagementConfig['autoUpdate'] === true) {
-		installTools(toolsToUpdate, configuredGoVersion, { silent: true });
+		void installTools(toolsToUpdate, configuredGoVersion, { silent: true });
 	} else {
 		const updateToolsCmdText = 'Update tools';
 		const selected = await vscode.window.showWarningMessage(
@@ -833,7 +831,7 @@ export async function suggestUpdates() {
 			updateToolsCmdText
 		);
 		if (selected === updateToolsCmdText) {
-			installTools(toolsToUpdate, configuredGoVersion);
+			void installTools(toolsToUpdate, configuredGoVersion);
 		}
 	}
 }

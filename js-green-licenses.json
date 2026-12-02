@@ -1,5 +1,7 @@
 {
-    "packageAllowlist": [
-      "es5class"
-    ]
-  }
+	"packageAllowlist": [
+		"es5class",
+		"minimatch",
+		"@isaacs/nonrecursive-glob-match"
+	]
+}

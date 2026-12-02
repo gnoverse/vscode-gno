@@ -19,29 +19,30 @@ import {
 import path = require('path');
 import vscode = require('vscode');
 import { outputChannel } from '../gnoStatus';
-import { getModFolderPath } from '../gnoModules';
 import { getCurrentGoPath } from '../util';
 import { getGnoConfig } from '../config';
-import { dispose, disposeIfEmpty, FileSystem, GoTest, GoTestKind, findModuleName, isInTest, Workspace } from './utils';
+import { testPackageDir } from '../testUtils';
+import {
+	dispose,
+	disposeIfEmpty,
+	FileSystem,
+	GoTest,
+	GoTestKind,
+	findAncestor,
+	findModuleName,
+	isGnoTestFile,
+	isInTest,
+	Workspace
+} from './utils';
 import { walk, WalkStop } from './walk';
 
 export type ProvideSymbols = (doc: TextDocument, token?: CancellationToken) => Thenable<DocumentSymbol[]>;
 
 const testFuncRegex = /^(?<name>(?<kind>Test|Benchmark|Example|Fuzz)($|\P{Ll}.*))/u;
-const testMethodRegex = /^\(\*(?<type>[^)]+)\)\.(?<name>(?<kind>Test)($|\P{Ll}.*))$/u;
-const runTestSuiteRegex = /^\s*suite\.Run\(\w+,\s*(?:&?(?<type1>\w+)\{\}|new\((?<type2>\w+)\))\)/mu;
-
-interface TestSuite {
-	func?: TestItem;
-	methods: Set<TestItem>;
-}
 
 export class GoTestResolver {
 	public readonly all = new Map<string, TestItem>();
 	public readonly isDynamicSubtest = new WeakSet<TestItem>();
-	public readonly isTestMethod = new WeakSet<TestItem>();
-	public readonly isTestSuiteFunc = new WeakSet<TestItem>();
-	private readonly testSuites = new Map<string, TestSuite>();
 
 	constructor(
 		private readonly workspace: Workspace,
@@ -111,14 +112,22 @@ export class GoTestResolver {
 			});
 		}
 
-		// The user expanded a module or package - find all files
+		// The user expanded a module or package. Find all test files, including
+		// the filetests in a filetests directory.
 		if (kind === 'module' || kind === 'package') {
 			for (const [file, type] of await this.workspace.fs.readDirectory(item.uri)) {
-				if (type !== FileType.File || !file.endsWith('_test.gno')) {
+				if (type === FileType.File && isGnoTestFile(file)) {
+					await this.getFile(Uri.joinPath(item.uri, file));
+				}
+				if (type !== FileType.Directory || file !== 'filetests') {
 					continue;
 				}
-
-				await this.getFile(Uri.joinPath(item.uri, file));
+				const dir = Uri.joinPath(item.uri, file);
+				for (const [file, type] of await this.workspace.fs.readDirectory(dir)) {
+					if (type === FileType.File && file.endsWith('_filetest.gno')) {
+						await this.getFile(Uri.joinPath(dir, file));
+					}
+				}
 			}
 		}
 
@@ -130,27 +139,6 @@ export class GoTestResolver {
 
 		// TODO(firelizzard18): If uri.query is test or benchmark, this is where we
 		// would discover sub tests or benchmarks, if that is feasible.
-	}
-
-	// Find test items related to the given resource
-	find(resource: Uri): TestItem[] {
-		const findStr = resource.toString();
-		const found: TestItem[] = [];
-
-		function find(items: TestItemCollection) {
-			items.forEach((item) => {
-				const itemStr = item.uri?.toString();
-				if (findStr === itemStr) {
-					found.push(item);
-					find(item.children);
-				} else if (itemStr && findStr.startsWith(itemStr)) {
-					find(item.children);
-				}
-			});
-		}
-
-		find(this.ctrl.items);
-		return found;
 	}
 
 	get allItems() {
@@ -209,10 +197,18 @@ export class GoTestResolver {
 	async processDocument(doc: TextDocument, ranges?: Range[]) {
 		const seen = new Set<string>();
 		const item = await this.getFile(doc.uri);
-		const symbols = await this.provideDocumentSymbols(doc);
-		//const testify = importsTestify(symbols);
-		for (const symbol of symbols) {
-			await this.processSymbol(doc, item, seen, false, symbol);
+		if (doc.uri.path.endsWith('_filetest.gno')) {
+			// A filetest runs as a whole, so it has a single test item. Edits do
+			// not move it, it stays at the top of the file.
+			const name = path.basename(doc.uri.path);
+			seen.add(name);
+			this.getOrCreateItem(item, 'main', doc.uri, 'filetest', name).range = doc.lineAt(0).range;
+			ranges = undefined;
+		} else {
+			const symbols = await this.provideDocumentSymbols(doc);
+			for (const symbol of symbols) {
+				await this.processSymbol(doc, item, seen, symbol);
+			}
 		}
 
 		item.children.forEach((child) => {
@@ -240,7 +236,7 @@ export class GoTestResolver {
 
 	// Retrieve or create an item for a Go file.
 	public async getFile(uri: Uri): Promise<TestItem> {
-		const dir = path.dirname(uri.path);
+		const dir = testPackageDir(uri.path);
 		const pkg = await this.getPackage(uri.with({ path: dir, query: '', fragment: '' }));
 		const existing = this.getItem(pkg, uri, 'file');
 		if (existing) {
@@ -308,12 +304,13 @@ export class GoTestResolver {
 			return existing;
 		}
 
-		// Read go.mod
-		const goMod = Uri.joinPath(uri, 'gno.mod');
-		const contents = await this.workspace.fs.readFile(goMod);
+		const contents = await readModFile(this.workspace.fs, uri);
+		if (!contents) {
+			throw new Error(`no gnomod.toml or gno.mod in ${uri.fsPath}`);
+		}
 
 		// Use the module name as the label
-		const label = findModuleName(contents.toString());
+		const label = findModuleName(Buffer.from(contents).toString());
 		const item = this.getOrCreateItem(undefined, label, uri, 'module');
 		item.canResolveChildren = true;
 		return item;
@@ -337,10 +334,9 @@ export class GoTestResolver {
 		let item: TestItem;
 
 		const nested = getGnoConfig(uri).get('testExplorer.packageDisplayMode') === 'nested';
-		const modDirPath = await getModFolderPath(uri, true);
 		const wsfolder = workspace.getWorkspaceFolder(uri);
-		if (modDirPath) {
-			const modDir = Uri.file(modDirPath); // TODO support non-file schemes
+		const modDir = await findAncestor(uri, (dir) => readModFile(this.workspace.fs, dir), wsfolder?.uri ?? uri);
+		if (modDir) {
 			// If the package is in a module, add it as a child of the module
 			let parent = await this.getModule(modDir);
 			if (uri.path === parent.uri?.path) {
@@ -386,7 +382,7 @@ export class GoTestResolver {
 				return existing;
 			}
 
-			const srcPath = path.join(getCurrentGoPath(uri), 'src');
+			const srcPath = path.join(getCurrentGoPath(), 'src');
 			const label = uri.path.startsWith(srcPath) ? uri.path.substring(srcPath.length + 1) : uri.path;
 			item = this.getOrCreateItem(undefined, label, uri, 'package');
 		}
@@ -395,40 +391,18 @@ export class GoTestResolver {
 		return item;
 	}
 
-	private getTestSuite(type: string): TestSuite {
-		if (this.testSuites.has(type)) {
-			return this.testSuites.get(type) as TestSuite;
-		}
-
-		const methods = new Set<TestItem>();
-		const suite = { methods };
-		this.testSuites.set(type, suite);
-		return suite;
-	}
-
 	// Recursively process a Go AST symbol. If the symbol represents a test, fuzz test,
 	// benchmark, or example function, a test item will be created for it, if one
 	// does not already exist. If the symbol is not a function and contains
 	// children, those children will be processed recursively.
-	private async processSymbol(
-		doc: TextDocument,
-		file: TestItem,
-		seen: Set<string>,
-		importsTestify: boolean,
-		symbol: DocumentSymbol
-	) {
-		// Skip TestMain(*testing.M) - allow TestMain(*testing.T)
-		if (symbol.name === 'TestMain' && /\*testing.M\)/.test(symbol.detail)) {
-			return;
-		}
-
+	private async processSymbol(doc: TextDocument, file: TestItem, seen: Set<string>, symbol: DocumentSymbol) {
 		// Recursively process symbols that are nested
 		if (symbol.kind !== SymbolKind.Function && symbol.kind !== SymbolKind.Method) {
-			for (const sym of symbol.children) await this.processSymbol(doc, file, seen, importsTestify, sym);
+			for (const sym of symbol.children) await this.processSymbol(doc, file, seen, sym);
 			return;
 		}
 
-		const match = symbol.name.match(testFuncRegex) || (importsTestify && symbol.name.match(testMethodRegex));
+		const match = symbol.name.match(testFuncRegex);
 		if (!match) {
 			return;
 		}
@@ -436,10 +410,7 @@ export class GoTestResolver {
 		seen.add(symbol.name);
 
 		const kind = match.groups?.kind.toLowerCase() as GoTestKind;
-		const suite = match.groups?.type ? this.getTestSuite(match.groups.type) : undefined;
-		const existing =
-			this.getItem(file, doc.uri, kind, symbol.name) ||
-			(suite?.func && this.getItem(suite?.func, doc.uri, kind, symbol.name));
+		const existing = this.getItem(file, doc.uri, kind, symbol.name);
 
 		if (existing) {
 			if (!existing.range?.isEqual(symbol.range)) {
@@ -449,50 +420,8 @@ export class GoTestResolver {
 			return existing;
 		}
 
-		const item = this.getOrCreateItem(
-			suite?.func || file,
-			match.groups?.name ?? '<none>',
-			doc.uri,
-			kind,
-			symbol.name
-		);
+		const item = this.getOrCreateItem(file, match.groups?.name ?? '<none>', doc.uri, kind, symbol.name);
 		item.range = symbol.range;
-
-		if (suite) {
-			this.isTestMethod.add(item);
-			if (!suite.func) suite.methods.add(item);
-			return;
-		}
-
-		if (!importsTestify) {
-			return;
-		}
-
-		// Runs any suite
-		const text = doc.getText(symbol.range);
-		if (text.includes('suite.Run(')) {
-			this.isTestSuiteFunc.add(item);
-		}
-
-		// Runs a specific suite
-		// - suite.Run(t, new(MySuite))
-		// - suite.Run(t, MySuite{})
-		// - suite.Run(t, &MySuite{})
-		const matchRunSuite = text.match(runTestSuiteRegex);
-		if (matchRunSuite) {
-			const g = matchRunSuite.groups;
-			const suite = this.getTestSuite(g?.type1 || g?.type2 || '');
-			suite.func = item;
-
-			for (const method of suite.methods) {
-				if (!method.parent || GoTest.parseId(method.parent.id).kind !== 'file') {
-					continue;
-				}
-
-				method.parent.children.delete(method.id);
-				item.children.add(method);
-			}
-		}
 	}
 }
 
@@ -506,7 +435,7 @@ async function walkWorkspaces(fs: FileSystem, uri: Uri): Promise<Map<string, boo
 			return;
 		}
 
-		if (file === 'gno.mod') {
+		if (modFiles.includes(file)) {
 			// BUG(firelizard18): This does not create a separate entry for
 			// modules within a module. Thus, tests in a module within another
 			// module will appear under the top-level module's tree. This may or
@@ -522,13 +451,36 @@ async function walkWorkspaces(fs: FileSystem, uri: Uri): Promise<Map<string, boo
 	return found;
 }
 
-// Walk the workspace, calling the callback for any directory that contains a Go
-// test file.
+/**
+ * Walks the workspace, calling the callback for any package directory that
+ * contains a test file or a filetest, directly or in its filetests directory.
+ */
 async function walkPackages(fs: FileSystem, uri: Uri, cb: (uri: Uri) => Promise<unknown>) {
 	await walk(fs, uri, async (dir, file) => {
-		if (file.endsWith('_test.gno')) {
-			await cb(dir);
+		if (isGnoTestFile(file)) {
+			await cb(Uri.file(testPackageDir(Uri.joinPath(dir, file).fsPath)));
 			return WalkStop.Files;
 		}
 	});
+}
+
+/**
+ * Files that declare a module, gnomod.toml first.
+ */
+const modFiles = ['gnomod.toml', 'gno.mod'];
+
+/**
+ * Reads the module file of a directory.
+ *
+ * @returns The contents, or undefined if the directory has no module file.
+ */
+async function readModFile(fs: FileSystem, dir: Uri): Promise<Uint8Array | undefined> {
+	for (const file of modFiles) {
+		try {
+			return await fs.readFile(Uri.joinPath(dir, file));
+		} catch {
+			// Try the next one.
+		}
+	}
+	return undefined;
 }

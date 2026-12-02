@@ -14,8 +14,10 @@ This document describes the features supported by this extension.
     * [Test Function](#test-function)
     * [Test At Cursor](#test-at-cursor)
     * [Test All Packages In Workspace](#test-all-packages-in-workspace)
+- [Debugging](#debugging)
 - [Mod Init](#mod-init)
-- [Maketx](#maketx)
+- [Transactions and queries](#transactions-and-queries)
+- [Local realm preview](#local-realm-preview)
 - [Find References](#find-references)
 - [Find Implementations](#find-implementations)
 - [Go To Symbol](#go-to-symbol)
@@ -61,6 +63,8 @@ Removes unnecessary or temporary files generated during development. This helps 
 
 ## Gno Test
 
+Run package tests, individual tests, and filetests from the Testing sidebar. A filetest also has an **update golden** lens to refresh its expected output.
+
 ### Test Package
 
 Runs all unit tests in a specified Gno package to verify the functionality of the entire module.
@@ -79,13 +83,42 @@ Test a specific function
 
 Executes the test case where the cursor is currently placed in the code editor.
 
-## Maketx - Add Package
+## Debugging
 
-Publish Gno package/realm to the chain. `gnokey` needs to be installed for this feature to work.
+Debug a Gno package with breakpoints, stepping, the call stack, local variables, and expression evaluation (watch, hover, debug console). The extension drives the interactive debugger of `gno run -debug-addr`.
 
-## Mod init 
+Press `F5` in a `.gno` file to debug its package, or add a `gno` configuration to `launch.json`:
 
-Create `gno.mod` file
+```json
+{
+  "type": "gno",
+  "request": "launch",
+  "name": "Debug Gno package",
+  "program": "${fileDirname}",
+  "expr": "Render(\"\")"
+}
+```
+
+`program` is a file or package directory passed to `gno run`. `expr` is optional and defaults to `main()`.
+
+Limitations of the underlying debugger:
+- Breakpoints work in the debugged program and in imported packages of GNOROOT (stdlibs and examples). Other imported packages are not supported.
+- The debugger never stops at some statements, such as assignments of constants. Put the breakpoint on a nearby line.
+- Breakpoints changed while the program runs take effect at the next stop. There is no pause.
+- Expressions are limited to identifiers, selectors, indexes and literals (no calls or operators).
+- Locals are found from the source of the current function and values cannot be expanded.
+
+## Transactions and queries
+
+Choose the destination using **Gno: Select Network** in the Command Palette or the network status bar. Use `gnokey` to publish a package, run a script, or call an exported crossing function. The **call** lens prompts for the function arguments and signing key. Disable `gno.makeTx.broadcast` to build a transaction without broadcasting it. Use the realm evaluation and Render query commands to read from the selected network.
+
+## Local realm preview
+
+Use **preview render** above a realm's `Render` function to open its output beside the editor. The extension starts `gnodev` in the realm directory when needed. **preview render path...** accepts a path for the same realm.
+
+## Mod init
+
+Initialize a package with **Gno: Initialize gnomod.toml**. The extension opens the generated module file with TOML highlighting.
 
 ## Find References
 

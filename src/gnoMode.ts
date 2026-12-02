@@ -15,7 +15,10 @@ interface Filter extends vscode.DocumentFilter {
 export const GO_MODE: Filter = { language: 'gno', scheme: 'file' };
 
 export function isGoFile(document: vscode.TextDocument): boolean {
-	return GoDocumentSelector.some((selector) => vscode.languages.match(selector, document));
+	return (
+		vscode.languages.match({ language: 'gnomod', scheme: 'file' }, document) > 0 ||
+		GoDocumentSelector.some((selector) => vscode.languages.match(selector, document))
+	);
 }
 
 export const GoDocumentSelector = [
