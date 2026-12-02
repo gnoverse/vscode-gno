@@ -220,7 +220,7 @@ class GoEnv {
 	 * @returns the output of running go env -json VAR1 VAR2...
 	 */
 	static async get(uri?: vscode.Uri) {
-		const toolsEnv = await getGnoConfig(uri)['toolsEnvVars'];
+		const toolsEnv = getGnoConfig(uri).get<Record<string, string>>('toolsEnvVars', {});
 		const output = await runGoEnv(uri, [...this.vars, ...Object.keys(toolsEnv)]);
 		return output as Record<string, string>;
 	}

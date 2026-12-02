@@ -312,8 +312,7 @@ export async function buildLanguageClient(
 			middleware: {
 				provideDocumentLinks: async (document, token, next) => {
 					const links = await next(document, token);
-					const gnoweb = getSelectedNetwork()?.gnoweb;
-					const target = getGnoplsConfig(document.uri)['ui.documentation.linkTarget'];
+					const { gnoweb, target } = packageLinkSettings(document.uri);
 					for (const link of links ?? []) {
 						if (link.target) {
 							link.target = vscode.Uri.parse(packageSourceLink(link.target.toString(), gnoweb, target));
@@ -324,8 +323,7 @@ export async function buildLanguageClient(
 				provideHover: async (document, position, token, next) => {
 					const hover = await next(document, position, token);
 					if (hover) {
-						const gnoweb = getSelectedNetwork()?.gnoweb;
-						const target = getGnoplsConfig(document.uri)['ui.documentation.linkTarget'];
+						const { gnoweb, target } = packageLinkSettings(document.uri);
 						hover.contents = hover.contents.map((content) => {
 							if (typeof content === 'string') {
 								return packageSourceLinksInMarkdown(content, gnoweb, target);
@@ -594,7 +592,11 @@ async function passLinkifyShowMessageToGopls(cfg: LanguageServerConfig, goplsCon
 	return goplsConfig;
 }
 
-// createTestCodeLens adds the go.test.cursor and go.debug.cursor code lens
+function packageLinkSettings(uri: vscode.Uri) {
+	return { gnoweb: getSelectedNetwork()?.gnoweb, target: getGnoplsConfig(uri)['ui.documentation.linkTarget'] };
+}
+
+// Forward the language server test lens to the Gno test runner.
 function createTestCodeLens(lens: vscode.CodeLens): vscode.CodeLens[] {
 	// CodeLens argument signature in gopls is [fileName: string, testFunctions: string[], benchFunctions: string[]],
 	// so this needs to be deconstructured here
@@ -607,11 +609,6 @@ function createTestCodeLens(lens: vscode.CodeLens): vscode.CodeLens[] {
 			title: '',
 			...lens.command,
 			command: 'gno.test.cursor',
-			arguments: [{ functionName: lens.command?.arguments?.[1][0] }]
-		}),
-		new vscode.CodeLens(lens.range, {
-			title: 'debug test',
-			command: 'gno.debug.cursor',
 			arguments: [{ functionName: lens.command?.arguments?.[1][0] }]
 		})
 	];
@@ -1033,69 +1030,31 @@ DO NOT SHARE LOGS IF YOU ARE WORKING IN A PRIVATE REPOSITORY.
 	}
 }
 
-export const showServerOutputChannel: CommandFactory = (ctx, goCtx) => () => {
+export const showServerOutputChannel: CommandFactory = (ctx, goCtx) => async () => {
 	if (!goCtx.languageServerIsRunning) {
 		vscode.window.showInformationMessage('gnopls is not running');
 		return;
 	}
-	// likely show() is asynchronous, despite the documentation
-	goCtx.serverOutputChannel?.show();
-	let found: vscode.TextDocument | undefined;
-	for (const doc of vscode.workspace.textDocuments) {
-		if (doc.fileName.indexOf('extension-output-') !== -1) {
-			// despite show() above, this might not get the output we want, so check
-			const contents = doc.getText();
-			if (contents.indexOf('[Info  - ') === -1) {
-				continue;
-			}
-			if (found !== undefined) {
-				vscode.window.showInformationMessage('multiple docs named extension-output-...');
-			}
-			found = doc;
-			// .log, as some decoration is better than none
-			vscode.workspace.openTextDocument({
-				language: 'log',
-				content: contents
-			});
-		}
+	const log = await serverLog(goCtx);
+	if (log === undefined) {
+		vscode.window.showErrorMessage('Could not read the gnopls server output.');
+		return;
 	}
-	if (found === undefined) {
-		vscode.window.showErrorMessage('make sure "gnopls (server)" output is showing');
-	}
+	await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: 'log', content: log }));
 };
 
-function sleep(ms: number) {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+async function serverLog(goCtx: GoExtensionContext): Promise<string | undefined> {
+	if (!goCtx.logUri || !goCtx.serverOutputChannel) return undefined;
+	const file = vscode.Uri.joinPath(goCtx.logUri, goCtx.serverOutputChannel.name + '.log');
+	try {
+		return Buffer.from(await vscode.workspace.fs.readFile(file)).toString('utf8');
+	} catch {
+		return undefined;
+	}
 }
 
 async function collectGoplsLog(goCtx: GoExtensionContext): Promise<{ sanitizedLog?: string; failureReason?: string }> {
-	goCtx.serverOutputChannel?.show();
-	// Find the logs in the output channel. There is no way to read
-	// an output channel directly, but we can find the open text
-	// document, since we just surfaced the output channel to the user.
-	// See https://github.com/microsoft/vscode/issues/65108.
-	let logs: string | undefined;
-	for (let i = 0; i < 10; i++) {
-		// try a couple of times until successfully finding the channel.
-		for (const doc of vscode.workspace.textDocuments) {
-			if (doc.languageId !== 'Log') {
-				continue;
-			}
-			if (doc.isDirty || doc.isClosed) {
-				continue;
-			}
-			if (doc.fileName.indexOf('gnopls (server)') > -1) {
-				logs = doc.getText();
-				break;
-			}
-		}
-		if (logs) {
-			break;
-		}
-		// sleep a bit before the next try. The choice of the sleep time is arbitrary.
-		await sleep((i + 1) * 100);
-	}
-	return sanitizeGoplsTrace(logs);
+	return sanitizeGoplsTrace(await serverLog(goCtx));
 }
 
 enum GoplsFailureModes {

@@ -12,6 +12,7 @@ import { LanguageServerConfig, Restart, ServerInfo } from './language/gnoLanguag
 // They are global so that the server can be easily restarted with
 // new configurations.
 export interface GoExtensionContext {
+	logUri?: vscode.Uri;
 	languageClient?: LanguageClient;
 	latestConfig?: LanguageServerConfig;
 	serverOutputChannel?: vscode.LogOutputChannel; // server-side output.

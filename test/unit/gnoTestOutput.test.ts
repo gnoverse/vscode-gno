@@ -33,6 +33,8 @@ nope
 === RUN   TestSub
 === RUN   TestSub/ok
 --- PASS: TestSub/ok (0.00s)
+--- GAS:  42
+parent output
 === RUN   TestSub/bad
 sub failed
 --- FAIL: TestSub/bad (0.00s)
@@ -77,6 +79,7 @@ suite('GnoTestOutputParser', () => {
 	});
 
 	test('keeps the output of a test, including the details after a filetest FAIL', () => {
+		assert.strictEqual(outputOf(events, 'TestSub'), 'parent output\n');
 		assert.strictEqual(outputOf(events, 'TestFail'), 'want 2\n');
 		assert.strictEqual(outputOf(events, 'TestSub/bad'), 'sub failed\n');
 		assert.strictEqual(outputOf(events, 'z2_filetest.gno'), 'Output diff:\n--- Expected\n+++ Actual\n-3\n+2\n\n');

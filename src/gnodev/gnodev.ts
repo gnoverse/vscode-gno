@@ -7,12 +7,11 @@ import { CommandFactory } from '../commands';
 import { getGnoConfig } from '../config';
 import { toolExecutionEnvironment } from '../gnoEnv';
 import { GO_MODE } from '../gnoMode';
-import { isGnoTestFile } from '../gnoRealmFuncs';
-import { findModuleName } from '../gnoTest/utils';
+import { findAncestor, findModuleName, isGnoTestFile } from '../gnoTest/utils';
 import { getBinPath, getWorkspaceFolderPath } from '../util';
 import { killProcessTree } from '../utils/processUtils';
 import { GnodevLog, gnowebAddress, parseGnodevLog } from './logs';
-import { packagePath, renderUrlPath } from './render';
+import { gnowebHtml, packagePath, renderUrlPath } from './render';
 
 const RUNNING_CONTEXT = 'gno.gnodev.running';
 const VIEW_TYPE = 'gno.gnodev';
@@ -82,7 +81,7 @@ export function gnoEditorUri(): vscode.Uri | undefined {
 	return editor?.document.uri;
 }
 
-async function start(extensionUri: vscode.Uri, preview?: RenderPreview) {
+async function start(extensionUri: vscode.Uri, preview?: RenderPreview, uri = gnoEditorUri()) {
 	// Wait for the previous gnodev to release its ports. Loop as another start
 	// may have spawned or stopped one meanwhile.
 	let exit: Promise<void>;
@@ -91,7 +90,6 @@ async function start(extensionUri: vscode.Uri, preview?: RenderPreview) {
 		await exit;
 	} while (server || exit !== lastExit);
 
-	const uri = gnoEditorUri();
 	const cwd = uri?.scheme === 'file' ? path.dirname(uri.fsPath) : getWorkspaceFolderPath(uri);
 	if (!cwd) {
 		vscode.window.showErrorMessage('Open a Gno file or a workspace folder to start gnodev.');
@@ -205,6 +203,7 @@ function showPanel(
 			{ viewColumn: column ?? vscode.ViewColumn.Beside, preserveFocus },
 			{
 				enableScripts: true,
+				localResourceRoots: [],
 				retainContextWhenHidden: true
 			}
 		);
@@ -220,18 +219,7 @@ function showPanel(
 			}
 		});
 	}
-	const origin = new URL(url).origin;
-	s.panel.webview.html = `<!DOCTYPE html>
-<html>
-<head>
-	<meta charset="UTF-8">
-	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src ${origin}; style-src 'unsafe-inline';">
-	<style>html, body, iframe { width: 100%; height: 100%; margin: 0; padding: 0; border: none; overflow: hidden; } iframe { background: white; }</style>
-</head>
-<body>
-	<iframe src="${url}" sandbox="allow-scripts allow-forms allow-same-origin"></iframe>
-</body>
-</html>`;
+	s.panel.webview.html = gnowebHtml(url, s.externalUri!.toString());
 	if (column !== undefined) {
 		s.panel.reveal(column, preserveFocus);
 	}
@@ -266,19 +254,15 @@ async function findRealm(dir: string): Promise<string | undefined> {
 
 /** Returns the closest directory to `dir` upward that has a file named `name`. */
 async function findUp(dir: string, name: string): Promise<string | undefined> {
-	for (;;) {
+	const match = await findAncestor(vscode.Uri.file(dir), async (candidate) => {
 		try {
-			await fs.promises.access(path.join(dir, name));
-			return dir;
+			await fs.promises.access(path.join(candidate.fsPath, name));
+			return true;
 		} catch {
-			// No such file in this directory.
+			return false;
 		}
-		const parent = path.dirname(dir);
-		if (parent === dir) {
-			return undefined;
-		}
-		dir = parent;
-	}
+	});
+	return match?.fsPath;
 }
 
 /**
@@ -312,8 +296,8 @@ export async function editorRealm(uri: vscode.Uri | undefined): Promise<string |
  * panel, starting gnodev if it is not running. Without a `path` argument, the
  * path passed to `Render` is asked for.
  */
-export const previewRender: CommandFactory = (ctx) => async (args?: { path?: string }) => {
-	const uri = gnoEditorUri();
+export const previewRender: CommandFactory = (ctx) => async (args?: { path?: string; uri?: vscode.Uri }) => {
+	const uri = args?.uri ?? gnoEditorUri();
 	const module = await editorRealm(uri);
 	if (!module) {
 		vscode.window.showErrorMessage(
@@ -334,7 +318,7 @@ export const previewRender: CommandFactory = (ctx) => async (args?: { path?: str
 	}
 	const preview = { module, path: renderPath.trim() };
 	if (!server) {
-		await start(ctx.extensionUri, preview);
+		await start(ctx.extensionUri, preview, uri);
 		return;
 	}
 	server.preview = preview;
@@ -372,9 +356,13 @@ export function setupRenderPreview(ctx: vscode.ExtensionContext) {
 					new vscode.CodeLens(range, {
 						title: 'preview render',
 						command: 'gno.render.preview',
-						arguments: [{ path: '' }]
+						arguments: [{ path: '', uri: document.uri }]
 					}),
-					new vscode.CodeLens(range, { title: 'preview render path...', command: 'gno.render.preview' })
+					new vscode.CodeLens(range, {
+						title: 'preview render path...',
+						command: 'gno.render.preview',
+						arguments: [{ uri: document.uri }]
+					})
 				];
 			}
 		}),

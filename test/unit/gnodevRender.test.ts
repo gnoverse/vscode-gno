@@ -1,7 +1,14 @@
 import * as assert from 'assert';
-import { packagePath, renderUrlPath } from '../../src/gnodev/render';
+import { gnowebHtml, packagePath, renderUrlPath } from '../../src/gnodev/render';
 
 suite('gnodev render', () => {
+	test('embeds a quoted URL as a single attribute on the server origin', () => {
+		const base = 'http://localhost:8888';
+		const html = gnowebHtml(base + '/r/demo/a"b?x=1&y=2', base);
+		assert.ok(html.includes('src="http://localhost:8888/r/demo/a%22b?x=1&amp;y=2"'));
+		assert.strictEqual(gnowebHtml('https://example.org', base), '');
+	});
+
 	test('realm home', () => {
 		assert.strictEqual(renderUrlPath('gno.land/r/demo/foo', ''), '/r/demo/foo');
 	});

@@ -1,6 +1,6 @@
 /*---------------------------------------------------------
  * Copyright 2026 The Gno Authors. All rights reserved.
- * Licensed under the MIT License. See LICENSE in the project root for license information.
+ * Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
  *--------------------------------------------------------*/
 
 /**
@@ -30,7 +30,7 @@ import {
 import { DebugProtocol } from '@vscode/debugprotocol';
 import {
 	commandError,
-	Dirs,
+	SourceLookup,
 	GnoDebugClient,
 	GnoFrame,
 	GnoLocation,
@@ -41,6 +41,7 @@ import {
 	parseValue
 } from './gnoDebugClient';
 import { dirExists } from '../utils/pathUtils';
+import { Mutex } from '../utils/mutex';
 import { killProcessTree } from '../utils/processUtils';
 
 /** Arguments of a launch request, from the "gno" debug configuration. */
@@ -65,10 +66,12 @@ const THREAD_ID = 1;
 export class GnoDebugSession extends DebugSession {
 	private client = new GnoDebugClient();
 	private proc?: ChildProcess;
-	private dirs: Dirs = {};
+	private dirs: SourceLookup = {};
 	private stopOnEntry = false;
 	private terminated = false;
 	private frameLevel = 0;
+	private readonly frameLock = new Mutex();
+	private runCwd = '';
 	private frames: GnoFrame[] = [];
 	private lastStop?: GnoLocation;
 	private breakpoints = new Map<string, number[]>();
@@ -124,6 +127,7 @@ export class GnoDebugSession extends DebugSession {
 			runArgs.push(program);
 			this.output(`${gno} ${runArgs.join(' ')}\n`, 'console');
 
+			this.runCwd = runCwd;
 			const proc = spawn(gno, runArgs, { cwd: runCwd, env });
 			this.proc = proc;
 			proc.stdout?.on('data', (d) => this.output(d.toString(), 'stdout'));
@@ -146,8 +150,13 @@ export class GnoDebugSession extends DebugSession {
 				});
 			});
 			exited.catch(() => undefined);
-			this.client.onClose = () => this.terminate();
-			await Promise.race([this.client.connect(port), exited]);
+			try {
+				await Promise.race([this.client.connect(port), exited]);
+			} catch (err) {
+				this.client.close();
+				if (proc.exitCode === null && proc.signalCode === null) await killProcessTree(proc);
+				throw err;
+			}
 			this.sendEvent(new InitializedEvent());
 		});
 	}
@@ -166,7 +175,13 @@ export class GnoDebugSession extends DebugSession {
 			const result: DebugProtocol.Breakpoint[] = [];
 			for (const [f, ls] of this.breakpoints) {
 				for (const line of ls) {
-					const out = await this.client.send(`break ${f}:${line}`);
+					const fileArg = process.platform === 'win32' ? path.relative(this.runCwd, f) : f;
+					if (fileArg.includes(':')) {
+						if (f === file)
+							result.push({ verified: false, line, message: 'The debugger cannot address this path.' });
+						continue;
+					}
+					const out = await this.client.send(`break ${fileArg}:${line}`);
 					if (f === file) {
 						const err = commandError(out);
 						result.push({ verified: !err, line, message: err });
@@ -235,18 +250,23 @@ export class GnoDebugSession extends DebugSession {
 		args: DebugProtocol.VariablesArguments
 	): Promise<void> {
 		await this.handle(response, async () => {
-			const frame = this.frames.find((f) => f.index === args.variablesReference - 1);
-			const variables: DebugProtocol.Variable[] = [];
-			const lines = frame ? this.sourceLines(frame.loc.file) : [];
-			if (frame && lines.length && (await this.selectFrame(frame.index))) {
-				for (const name of localNames(lines, frame.loc.line)) {
-					const v = parseValue(await this.client.send(`print ${name}`));
-					if (v) {
-						variables.push({ name, value: v.value, type: v.type, variablesReference: 0 });
+			const unlock = await this.frameLock.lock();
+			try {
+				const frame = this.frames.find((f) => f.index === args.variablesReference - 1);
+				const variables: DebugProtocol.Variable[] = [];
+				const lines = frame ? this.sourceLines(frame.loc.file) : [];
+				if (frame && lines.length && (await this.selectFrame(frame.index))) {
+					for (const name of localNames(lines, frame.loc.line)) {
+						const v = parseValue(await this.client.send(`print ${name}`));
+						if (v) {
+							variables.push({ name, value: v.value, type: v.type, variablesReference: 0 });
+						}
 					}
 				}
+				response.body = { variables };
+			} finally {
+				unlock();
 			}
-			response.body = { variables };
 		});
 	}
 
@@ -255,16 +275,21 @@ export class GnoDebugSession extends DebugSession {
 		args: DebugProtocol.EvaluateArguments
 	): Promise<void> {
 		await this.handle(response, async () => {
-			if (!(await this.selectFrame(args.frameId ?? 0))) {
-				throw new Error('cannot select frame');
+			const unlock = await this.frameLock.lock();
+			try {
+				if (!(await this.selectFrame(args.frameId ?? 0))) {
+					throw new Error('cannot select frame');
+				}
+				const out = await this.client.send(`print ${args.expression}`);
+				const err = commandError(out);
+				if (err) {
+					throw new Error(err);
+				}
+				const v = parseValue(out);
+				response.body = { result: v?.value ?? out.trim(), type: v?.type, variablesReference: 0 };
+			} finally {
+				unlock();
 			}
-			const out = await this.client.send(`print ${args.expression}`);
-			const err = commandError(out);
-			if (err) {
-				throw new Error(err);
-			}
-			const v = parseValue(out);
-			response.body = { result: v?.value ?? out.trim(), type: v?.type, variablesReference: 0 };
 		});
 	}
 
@@ -283,6 +308,7 @@ export class GnoDebugSession extends DebugSession {
 	 * @param reason - Reason of the stopped event sent at the next stop.
 	 */
 	private async resume(cmd: string, reason: string) {
+		const unlock = await this.frameLock.lock();
 		this.frameLevel = 0;
 		let out = '';
 		const run = async (c: string) => {
@@ -327,7 +353,9 @@ export class GnoDebugSession extends DebugSession {
 			}
 			this.sendEvent(new StoppedEvent(reason, THREAD_ID));
 		} catch {
-			this.terminate();
+			// Process close reports termination after stderr drains.
+		} finally {
+			unlock();
 		}
 	}
 

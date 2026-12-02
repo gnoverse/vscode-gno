@@ -13,9 +13,8 @@ const endRegex = /^--- (?<action>PASS|FAIL|SKIP): (?<name>\S+) \((?:elapsed: )?(
 /**
  * Matches the summary of a package, which starts with its failures, like
  * `failed: "TestA"`, or `./z_filetest.gno failed` when only filetests failed.
- * It also matches the gas report that gno prints after each test.
  */
-const summaryRegex = /^(?:ok|FAIL|\?)\s|^FAIL$|^FAIL: |^failed: |^\.\/\S+ failed(?:;|$)|^--- GAS: /;
+const summaryRegex = /^(?:ok|FAIL|\?)\s|^FAIL$|^FAIL: |^failed: |^\.\/\S+ failed(?:;|$)/;
 
 /**
  * Names a filetest like its item: gno reports `./<file>`.
@@ -38,6 +37,9 @@ export class GnoTestOutputParser {
 	 * Parses one line of output, without its line ending.
 	 */
 	line(line: string): GnoTestEvent[] {
+		if (line.startsWith('--- GAS: ')) {
+			return this.flush();
+		}
 		const events: GnoTestEvent[] = [];
 		const run = line.match(runRegex);
 		const end = line.match(endRegex);

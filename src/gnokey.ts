@@ -3,7 +3,6 @@ import cp = require('child_process');
 import { getGnoConfig } from './config';
 import { toolExecutionEnvironment } from './gnoEnv';
 import { GnoNetwork } from './gnoNetwork';
-import { gnokeyError } from './gnoRealmFuncs';
 import { outputChannel } from './gnoStatus';
 import { getBinPath } from './util';
 
@@ -44,22 +43,19 @@ export function runGnokey(args: string[], opts: { cwd?: string; password?: strin
  */
 export function txFlags(network: GnoNetwork, uri: vscode.Uri): string[] {
 	const config = getGnoConfig(uri).get<{ broadcast?: boolean; gasFee?: string; gasWanted?: string }>('makeTx');
-	const flags = [
+	return [
 		'-gas-fee',
 		config?.gasFee ?? '1000000ugnot',
 		'-gas-wanted',
-		config?.gasWanted ?? '2000000',
+		config?.gasWanted ?? '4000000',
 		'-remote',
 		network.remote,
 		'-chainid',
 		network.chainId,
 		'-insecure-password-stdin',
-		'-quiet'
+		'-quiet',
+		`-broadcast=${config?.broadcast ?? true}`
 	];
-	if (config?.broadcast ?? true) {
-		flags.push('-broadcast');
-	}
-	return flags;
 }
 
 /**
@@ -87,4 +83,14 @@ export async function askSigner(title: string): Promise<{ key: string; password:
 /** Input box validation that rejects an empty value. */
 export function nonEmpty(value: string): string | null {
 	return value.trim() ? null : 'should not be empty';
+}
+
+/**
+ * Returns the cause of a gnokey failure from its stderr: the last message
+ * trace of a transaction error, which is the innermost when errors are
+ * nested, or else its first line.
+ */
+export function gnokeyError(stderr: string): string | undefined {
+	const trace = [...stderr.matchAll(/^\s*\d+\s+\S+ - (.+)$/gm)].pop()?.[1];
+	return trace ?? stderr.split('\n').find((l) => l.trim());
 }

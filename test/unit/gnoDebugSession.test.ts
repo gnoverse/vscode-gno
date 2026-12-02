@@ -117,7 +117,10 @@ suite('GnoDebugSession', function () {
 			]
 		);
 
-		const vars = await dc.variablesRequest({ variablesReference: 1 });
+		const [vars, x] = await Promise.all([
+			dc.variablesRequest({ variablesReference: 1 }),
+			dc.evaluateRequest({ expression: 'x', frameId: 1 })
+		]);
 		assert.deepStrictEqual(
 			vars.body.variables.map((v) => [v.name, v.value, v.type]),
 			[
@@ -126,7 +129,6 @@ suite('GnoDebugSession', function () {
 			]
 		);
 		// Frame 1 (main) sees its own locals.
-		const x = await dc.evaluateRequest({ expression: 'x', frameId: 1 });
 		assert.strictEqual(x.body.result, '1');
 		const c = await dc.evaluateRequest({ expression: 'a + 1', frameId: 0 }).catch((e: Error) => e);
 		assert.ok(c instanceof Error, 'unsupported expressions are reported as errors');

@@ -1,6 +1,6 @@
 /*---------------------------------------------------------
  * Copyright 2026 The Gno Authors. All rights reserved.
- * Licensed under the MIT License. See LICENSE in the project root for license information.
+ * Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
  *--------------------------------------------------------*/
 
 import * as path from 'path';

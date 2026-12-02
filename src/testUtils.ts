@@ -1,6 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
-/* eslint-disable no-async-promise-executor */
 /* eslint-disable no-prototype-builtins */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /*---------------------------------------------------------
@@ -220,12 +219,13 @@ export async function goTest(testconfig: TestConfig): Promise<boolean> {
 
 	let testResult = false;
 	try {
-		testResult = await new Promise<boolean>(async (resolve, reject) => {
+		testResult = await new Promise<boolean>((resolve, reject) => {
 			const testEnvVars = getTestEnvVars(testconfig.goConfig);
 			const tp = cp.spawn(goRuntimePath, args, {
 				env: testEnvVars,
 				cwd: testconfig.dir
 			});
+			tp.once('error', reject);
 			const outBuf = new LineBuffer();
 			const errBuf = new LineBuffer();
 

@@ -5,7 +5,8 @@ import { CommandFactory } from './commands';
 import { getGnoConfig } from './config';
 import { requireSelectedNetwork } from './gnoNetwork';
 import { GO_MODE } from './gnoMode';
-import { CrossingFunc, crossingFuncs, isGnoTestFile } from './gnoRealmFuncs';
+import { CrossingFunc, crossingFuncs } from './gnoRealmFuncs';
+import { isGnoTestFile } from './gnoTest/utils';
 import { askSigner, nonEmpty, runGnokey, txFlags } from './gnokey';
 import { outputChannel } from './gnoStatus';
 import { editorRealm, gnoEditorUri } from './gnodev/gnodev';
@@ -25,8 +26,7 @@ async function runWithProgress(title: string, args: string[], password?: string)
 }
 
 /** Returns the realm package path of the active Gno file, or shows an error. */
-async function activeRealm(): Promise<{ uri: vscode.Uri; module: string } | undefined> {
-	const uri = gnoEditorUri();
+async function activeRealm(uri = gnoEditorUri()): Promise<{ uri: vscode.Uri; module: string } | undefined> {
 	const module = await editorRealm(uri);
 	if (!uri || !module) {
 		vscode.window.showErrorMessage('Open a file of a realm, a package whose gnomod.toml module path has /r/.');
@@ -75,8 +75,8 @@ async function pickFunc(funcs: (CrossingFunc & { file: string })[], module: stri
  * `gnokey maketx call`, asking for its arguments. Without a `func` argument,
  * the function is picked from the files of the package.
  */
-export const callRealmFunction: CommandFactory = () => async (args?: { func?: string }) => {
-	const realm = await activeRealm();
+export const callRealmFunction: CommandFactory = () => async (args?: { func?: string; uri?: vscode.Uri }) => {
+	const realm = await activeRealm(args?.uri);
 	if (!realm) {
 		return;
 	}
@@ -202,7 +202,7 @@ export function setupCallCodeLens(ctx: vscode.ExtensionContext) {
 						new vscode.CodeLens(document.lineAt(document.positionAt(f.offset).line).range, {
 							title: 'call',
 							command: 'gno.maketx.call',
-							arguments: [{ func: f.name }]
+							arguments: [{ func: f.name, uri: document.uri }]
 						})
 				);
 			}

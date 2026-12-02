@@ -22,7 +22,18 @@ import { outputChannel } from '../gnoStatus';
 import { getCurrentGoPath } from '../util';
 import { getGnoConfig } from '../config';
 import { testPackageDir } from '../testUtils';
-import { dispose, disposeIfEmpty, FileSystem, GoTest, GoTestKind, findModuleName, isInTest, Workspace } from './utils';
+import {
+	dispose,
+	disposeIfEmpty,
+	FileSystem,
+	GoTest,
+	GoTestKind,
+	findAncestor,
+	findModuleName,
+	isGnoTestFile,
+	isInTest,
+	Workspace
+} from './utils';
 import { walk, WalkStop } from './walk';
 
 export type ProvideSymbols = (doc: TextDocument, token?: CancellationToken) => Thenable<DocumentSymbol[]>;
@@ -105,7 +116,7 @@ export class GoTestResolver {
 		// the filetests in a filetests directory.
 		if (kind === 'module' || kind === 'package') {
 			for (const [file, type] of await this.workspace.fs.readDirectory(item.uri)) {
-				if (type === FileType.File && isTestFile(file)) {
+				if (type === FileType.File && isGnoTestFile(file)) {
 					await this.getFile(Uri.joinPath(item.uri, file));
 				}
 				if (type !== FileType.Directory || file !== 'filetests') {
@@ -299,7 +310,7 @@ export class GoTestResolver {
 		}
 
 		// Use the module name as the label
-		const label = findModuleName(contents.toString());
+		const label = findModuleName(Buffer.from(contents).toString());
 		const item = this.getOrCreateItem(undefined, label, uri, 'module');
 		item.canResolveChildren = true;
 		return item;
@@ -324,7 +335,7 @@ export class GoTestResolver {
 
 		const nested = getGnoConfig(uri).get('testExplorer.packageDisplayMode') === 'nested';
 		const wsfolder = workspace.getWorkspaceFolder(uri);
-		const modDir = await findModuleDir(this.workspace.fs, uri, wsfolder);
+		const modDir = await findAncestor(uri, (dir) => readModFile(this.workspace.fs, dir), wsfolder?.uri ?? uri);
 		if (modDir) {
 			// If the package is in a module, add it as a child of the module
 			let parent = await this.getModule(modDir);
@@ -446,7 +457,7 @@ async function walkWorkspaces(fs: FileSystem, uri: Uri): Promise<Map<string, boo
  */
 async function walkPackages(fs: FileSystem, uri: Uri, cb: (uri: Uri) => Promise<unknown>) {
 	await walk(fs, uri, async (dir, file) => {
-		if (isTestFile(file)) {
+		if (isGnoTestFile(file)) {
 			await cb(Uri.file(testPackageDir(Uri.joinPath(dir, file).fsPath)));
 			return WalkStop.Files;
 		}
@@ -457,13 +468,6 @@ async function walkPackages(fs: FileSystem, uri: Uri, cb: (uri: Uri) => Promise<
  * Files that declare a module, gnomod.toml first.
  */
 const modFiles = ['gnomod.toml', 'gno.mod'];
-
-/**
- * Returns whether the file holds unit tests or is a filetest.
- */
-function isTestFile(file: string): boolean {
-	return file.endsWith('_test.gno') || file.endsWith('_filetest.gno');
-}
 
 /**
  * Reads the module file of a directory.
@@ -479,23 +483,4 @@ async function readModFile(fs: FileSystem, dir: Uri): Promise<Uint8Array | undef
 		}
 	}
 	return undefined;
-}
-
-/**
- * Finds the module of a package, which is the closest directory with a module
- * file from the package directory up to the workspace folder.
- *
- * @returns The module directory, or undefined outside of a module.
- */
-async function findModuleDir(fs: FileSystem, dir: Uri, ws?: WorkspaceFolder): Promise<Uri | undefined> {
-	for (let d = dir; ;) {
-		if (await readModFile(fs, d)) {
-			return d;
-		}
-		const parent = Uri.joinPath(d, '..');
-		if (parent.path === d.path || !ws || !parent.path.startsWith(ws.uri.path)) {
-			return undefined;
-		}
-		d = parent;
-	}
 }

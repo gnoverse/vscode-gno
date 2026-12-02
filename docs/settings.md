@@ -19,7 +19,7 @@ To view the list of settings:
 
 ### `gno.alternateTools`
 
-Alternate tools or alternate paths for the same tools used by the Go extension. Provide either absolute path or the name of the binary in `GOPATH/bin`, `GOROOT/bin` or `PATH`. Useful when you want to use wrapper script for the Go tools.
+Alternate tools or alternate paths for the same tools used by the Go extension. Provide either absolute path or the name of the binary in GOPATH/bin, GOROOT/bin or PATH. Useful when you want to use wrapper script for the Go tools.
 
 Default:
 ```
@@ -187,6 +187,15 @@ Default: `false`
 Specifies the timeout for go test in ParseDuration format.
 
 Default: `"30s"`
+
+### `gno.toolsEnvVars`
+
+Environment variables passed to Gno tools.
+
+Default:
+```
+map[]
+```
 
 ### `gno.toolsManagement.checkForUpdates`
 

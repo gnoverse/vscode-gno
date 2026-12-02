@@ -44,7 +44,7 @@
     "test-compile": "tsc -p ./",
     "compile": "npm run bundle",
     "watch": "tsc -watch -p ./",
-    "test": "npm run test-compile && node ./out/test/runTest.js",
+    "test": "npm run bundle && npm run test-compile && node ./out/test/runTest.js",
     "lint": "gts lint src test",
     "lint-fix": "eslint --fix 'src/**/*.{js,jsx,ts,tsx,json,css,scss,md}'",
     "unit-test": "npm run test-compile && mocha -u tdd --timeout 5000 --colors ./out/test/unit",
@@ -95,6 +95,8 @@
     "untrustedWorkspaces": {
       "supported": "limited",
       "restrictedConfigurations": [
+        "gno.gnodev.flags",
+        "gno.makeTx",
         "gno.alternateTools",
         "gno.toolsEnvVars",
         "gno.toolsManagement.go"
@@ -432,6 +434,13 @@
           "default": true,
           "description": "Specifies whether to show the Welcome experience on first install"
         },
+        "gno.toolsEnvVars": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "default": {},
+          "description": "Environment variables passed to Gno tools.",
+          "scope": "resource"
+        },
         "gno.makeTx": {
           "type": "object",
           "properties": {
@@ -447,7 +456,7 @@
             },
             "gasWanted": {
               "type": "string",
-              "default": "2000000",
+              "default": "4000000",
               "description": "Gas wanted for transaction"
             }
           },

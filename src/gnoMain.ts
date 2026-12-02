@@ -72,6 +72,7 @@ interface ExtensionTestAPI {
 export async function activate(ctx: vscode.ExtensionContext): Promise<ExtensionAPI | ExtensionTestAPI | undefined> {
 	// Initialize the global extension info instance
 	initExtensionInfo(ctx);
+	goCtx.logUri = ctx.logUri;
 
 	if (process.env['VSCODE_GNO_IN_TEST'] === '1') {
 		// TODO: VSCODE_GNO_IN_TEST was introduced long before we learned about

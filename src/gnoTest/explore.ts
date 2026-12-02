@@ -20,7 +20,7 @@ import {
 import vscode = require('vscode');
 import { GoplsDocumentSymbolProvider } from '../gnoDocumentSymbols';
 import { outputChannel } from '../gnoStatus';
-import { dispose, disposeIfEmpty, findItem, GoTest, isInTest, Workspace } from './utils';
+import { dispose, disposeIfEmpty, findItem, isGnoTestFile, GoTest, isInTest, Workspace } from './utils';
 import { GoTestResolver, ProvideSymbols } from './resolve';
 import { GoTestRunner } from './run';
 import { GoTestProfiler } from './profile';
@@ -307,7 +307,7 @@ export class GoTestExplorer {
 
 	// Handle opened documents, document changes, and file creation.
 	private async documentUpdate(doc: TextDocument, ranges?: Range[]) {
-		if (!doc.uri.path.endsWith('_test.gno') && !doc.uri.path.endsWith('_filetest.gno')) {
+		if (!isGnoTestFile(doc.uri.path)) {
 			return;
 		}
 

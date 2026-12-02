@@ -1,6 +1,8 @@
 import * as assert from 'assert';
+import * as net from 'net';
 import {
 	commandError,
+	GnoDebugClient,
 	localNames,
 	parseLocation,
 	parseStack,
@@ -80,5 +82,38 @@ suite('gnoDebugClient parsers', () => {
 		assert.deepStrictEqual(localNames(lines, 4), ['r', 'a', 'b', 's']);
 		assert.deepStrictEqual(localNames(lines, 13), []);
 		assert.deepStrictEqual(localNames(lines, 1), []);
+	});
+});
+
+suite('debugger connection', () => {
+	test('ignores prompt text in the middle of an output line', async () => {
+		const server = net.createServer((socket) => socket.end('not a prompt: dbg> '));
+		const client = new GnoDebugClient();
+		try {
+			await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+			await assert.rejects(client.connect((server.address() as net.AddressInfo).port, 1000), /closed/);
+		} finally {
+			client.close();
+			server.close();
+		}
+	});
+
+	test('times out if the server accepts the connection but sends no prompt', async () => {
+		const server = net.createServer((socket) => socket.resume());
+		const client = new GnoDebugClient();
+		try {
+			await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+			await assert.rejects(client.connect((server.address() as net.AddressInfo).port, 100), /timed out/);
+		} finally {
+			client.close();
+			server.close();
+		}
+	});
+
+	test('close stops connection retries', async () => {
+		const client = new GnoDebugClient();
+		const connected = client.connect(0);
+		client.close();
+		await assert.rejects(connected, /closed|ECONNREFUSED/);
 	});
 });

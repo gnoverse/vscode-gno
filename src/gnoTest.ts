@@ -7,6 +7,7 @@
 
 import path = require('path');
 import vscode = require('vscode');
+import { isGnoTestFile } from './gnoTest/utils';
 import { CommandFactory } from './commands';
 import { getGnoConfig } from './config';
 import { GoExtensionContext } from './context';
@@ -46,7 +47,7 @@ async function _testAtCursor(
 		await editor.document.save();
 		return runFiletest(editor, goConfig, args);
 	}
-	if (!editor.document.fileName.endsWith('_test.gno')) {
+	if (!isGnoTestFile(editor.document.fileName)) {
 		throw new NotFoundError('No tests found. Current file is not a test file.');
 	}
 
@@ -122,7 +123,9 @@ async function runTestAtCursor(
 		goConfig,
 		dir: path.dirname(editor.document.fileName),
 		flags: getTestFlags(goConfig, args),
-		functions: [testFunctionName]
+		functions: [
+			args?.subTestName ? `${testFunctionName}/${args.subTestName.replace(/\s/g, '_')}` : testFunctionName
+		]
 	};
 	lastTestConfig = testConfig;
 	return goTest(testConfig);
@@ -225,7 +228,7 @@ export function testCurrentFile(getConfig = getGnoConfig): CommandFactory {
 			await editor.document.save();
 			return runFiletest(editor, goConfig, args);
 		}
-		if (!editor.document.fileName.endsWith('_test.gno')) {
+		if (!isGnoTestFile(editor.document.fileName)) {
 			vscode.window.showInformationMessage('No tests found. Current file is not a test file.');
 			return false;
 		}

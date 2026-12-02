@@ -17,6 +17,10 @@ suite('gnoTestRunPattern', () => {
 		);
 	});
 
+	test('anchors each selected subtest component', () => {
+		assert.strictEqual(gnoTestRunPattern(['TestA/a.b']), '^TestA$/^a\\.b$');
+	});
+
 	test('runs everything without a selection', () => {
 		assert.strictEqual(gnoTestRunPattern(), undefined);
 	});

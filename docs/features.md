@@ -16,7 +16,8 @@ This document describes the features supported by this extension.
     * [Test All Packages In Workspace](#test-all-packages-in-workspace)
 - [Debugging](#debugging)
 - [Mod Init](#mod-init)
-- [Maketx](#maketx)
+- [Transactions and queries](#transactions-and-queries)
+- [Local realm preview](#local-realm-preview)
 - [Find References](#find-references)
 - [Find Implementations](#find-implementations)
 - [Go To Symbol](#go-to-symbol)
@@ -62,6 +63,8 @@ Removes unnecessary or temporary files generated during development. This helps 
 
 ## Gno Test
 
+Run package tests, individual tests, and filetests from the Testing sidebar. A filetest also has an **update golden** lens to refresh its expected output.
+
 ### Test Package
 
 Runs all unit tests in a specified Gno package to verify the functionality of the entire module.
@@ -105,13 +108,17 @@ Limitations of the underlying debugger:
 - Expressions are limited to identifiers, selectors, indexes and literals (no calls or operators).
 - Locals are found from the source of the current function and values cannot be expanded.
 
-## Maketx - Add Package
+## Transactions and queries
 
-Publish Gno package/realm to the chain. `gnokey` needs to be installed for this feature to work.
+Choose the destination using **Gno: Select Network** in the Command Palette or the network status bar. Use `gnokey` to publish a package, run a script, or call an exported crossing function. The **call** lens prompts for the function arguments and signing key. Disable `gno.makeTx.broadcast` to build a transaction without broadcasting it. Use the realm evaluation and Render query commands to read from the selected network.
 
-## Mod init 
+## Local realm preview
 
-Create `gno.mod` file
+Use **preview render** above a realm's `Render` function to open its output beside the editor. The extension starts `gnodev` in the realm directory when needed. **preview render path...** accepts a path for the same realm.
+
+## Mod init
+
+Initialize a package with **Gno: Initialize gnomod.toml**. The extension opens the generated module file with TOML highlighting.
 
 ## Find References
 

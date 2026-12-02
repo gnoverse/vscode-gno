@@ -127,11 +127,6 @@ export class GoRunTestCodeLensProvider extends GoBaseCodeLensProvider {
 						title: 'run test',
 						command: 'gno.test.cursor',
 						arguments: [{ functionName }]
-					}),
-					new CodeLens(f.range, {
-						title: 'debug test',
-						command: 'gno.debug.cursor',
-						arguments: [{ functionName }]
 					})
 				);
 
@@ -148,12 +143,7 @@ export class GoRunTestCodeLensProvider extends GoBaseCodeLensProvider {
 						codelens.push(
 							new CodeLens(line.range, {
 								title: 'run test',
-								command: 'gno.subtest.cursor',
-								arguments: [{ functionName, subTestName }]
-							}),
-							new CodeLens(line.range, {
-								title: 'debug test',
-								command: 'gno.debug.subtest.cursor',
+								command: 'gno.test.cursor',
 								arguments: [{ functionName, subTestName }]
 							})
 						);

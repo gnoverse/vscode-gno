@@ -1,6 +1,6 @@
 /*---------------------------------------------------------
  * Copyright 2026 The Gno Authors. All rights reserved.
- * Licensed under the MIT License. See LICENSE in the project root for license information.
+ * Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
  *--------------------------------------------------------*/
 
 /**
@@ -55,9 +55,6 @@ export class GnoDebugClient {
 	private queue: Promise<unknown> = Promise.resolve();
 	private closed = false;
 
-	/** Called once the debugger closes the connection, e.g. when the program ends. */
-	onClose?: () => void;
-
 	/**
 	 * Connects to the debugger, retrying until it listens, and waits for its first prompt.
 	 *
@@ -67,25 +64,28 @@ export class GnoDebugClient {
 	 */
 	async connect(port: number, timeoutMs = 10000): Promise<string> {
 		const deadline = Date.now() + timeoutMs;
-		for (;;) {
+		while (!this.closed && Date.now() < deadline) {
+			const socket = net.connect(port, '127.0.0.1');
+			this.socket = socket;
+			socket.setEncoding('utf8');
+			socket.on('data', (data: string) => this.onData(data));
+			const prompt = this.waitForPrompt();
+			socket.once('error', (err) => this.pending?.reject(err));
+			socket.once('close', () => this.pending?.reject(new Error('debugger connection closed')));
+			const timer = setTimeout(
+				() => socket.destroy(new Error('debugger connection timed out')),
+				deadline - Date.now()
+			);
 			try {
-				this.socket = await new Promise<net.Socket>((resolve, reject) => {
-					const s: net.Socket = net.connect(port, '127.0.0.1', () => resolve(s));
-					s.once('error', reject);
-				});
-				break;
-			} catch (e) {
-				if (Date.now() > deadline) {
-					throw e;
-				}
-				await new Promise((r) => setTimeout(r, 100));
+				return await prompt;
+			} catch (err) {
+				if (this.closed || (err as NodeJS.ErrnoException).code !== 'ECONNREFUSED') throw err;
+			} finally {
+				clearTimeout(timer);
 			}
+			await new Promise((resolve) => setTimeout(resolve, 100));
 		}
-		this.socket.setEncoding('utf8');
-		this.socket.on('data', (d: string) => this.onData(d));
-		this.socket.on('error', () => this.socket?.destroy());
-		this.socket.on('close', () => this.onSocketClose());
-		return this.await();
+		throw new Error(this.closed ? 'debugger connection closed' : 'debugger connection timed out');
 	}
 
 	/**
@@ -99,10 +99,10 @@ export class GnoDebugClient {
 	 */
 	send(cmd: string): Promise<string> {
 		const run = () => {
-			if (this.closed || !this.socket) {
+			if (this.closed || !this.socket || this.socket.destroyed) {
 				return Promise.reject(new Error('debugger connection closed'));
 			}
-			const p = this.await();
+			const p = this.waitForPrompt();
 			this.socket.write(cmd.replace(/[\r\n]+/g, ' ') + '\n');
 			return p;
 		};
@@ -113,16 +113,17 @@ export class GnoDebugClient {
 
 	/** Closes the connection. */
 	close(): void {
+		this.closed = true;
 		this.socket?.destroy();
 	}
 
-	private await(): Promise<string> {
+	private waitForPrompt(): Promise<string> {
 		return new Promise((resolve, reject) => (this.pending = { resolve, reject }));
 	}
 
 	private onData(data: string) {
 		this.buf += data;
-		if (this.buf.endsWith(PROMPT) && this.pending) {
+		if ((this.buf === PROMPT || this.buf.endsWith('\n' + PROMPT)) && this.pending) {
 			const out = this.buf.slice(0, -PROMPT.length);
 			this.buf = '';
 			const p = this.pending;
@@ -130,17 +131,10 @@ export class GnoDebugClient {
 			p.resolve(out);
 		}
 	}
-
-	private onSocketClose() {
-		this.closed = true;
-		this.pending?.reject(new Error('debugger connection closed'));
-		this.pending = undefined;
-		this.onClose?.();
-	}
 }
 
-/** Directories where relative source files are looked up. */
-export interface Dirs {
+/** Search directories and cached source paths for a debug session. */
+export interface SourceLookup {
 	gnoRoot?: string;
 	/** Directory of the debugged program, whose files are relative when it lives under GNOROOT. */
 	programDir?: string;
@@ -159,7 +153,7 @@ export interface Dirs {
  * @param dirs - Directories where relative files are looked up.
  * @returns The location, or undefined if raw is not a location.
  */
-export function parseLocation(raw: string, dirs: Dirs = {}): GnoLocation | undefined {
+export function parseLocation(raw: string, dirs: SourceLookup = {}): GnoLocation | undefined {
 	const m = raw.trim().match(/^(.*):(\d+):(\d+)$/);
 	if (!m) {
 		return undefined;
@@ -172,7 +166,7 @@ export function parseLocation(raw: string, dirs: Dirs = {}): GnoLocation | undef
 	return { file, line: Number(m[2]), column: Number(m[3]) };
 }
 
-function resolveFile(p: string, { gnoRoot, programDir }: Dirs): string {
+function resolveFile(p: string, { gnoRoot, programDir }: SourceLookup): string {
 	for (let i = p.indexOf('/'); i >= 0; i = p.indexOf('/', i + 1)) {
 		const rest = p.slice(i + 1);
 		if (path.isAbsolute(rest) || /^[A-Za-z]:[\\/]/.test(rest)) {
@@ -203,7 +197,7 @@ function resolveFile(p: string, { gnoRoot, programDir }: Dirs): string {
  * @param dirs - Directories where relative files are looked up.
  * @returns The position, or undefined if the output has none.
  */
-export function parseStop(out: string, dirs?: Dirs): GnoStop | undefined {
+export function parseStop(out: string, dirs?: SourceLookup): GnoStop | undefined {
 	const m = out.match(/^> (\S+?)(?:\(\))? (.+:\d+:\d+)$/m);
 	const loc = m && parseLocation(m[2], dirs);
 	return m && loc ? { func: m[1], loc } : undefined;
@@ -216,7 +210,7 @@ export function parseStop(out: string, dirs?: Dirs): GnoStop | undefined {
  * @param dirs - Directories where relative files are looked up.
  * @returns The frames, the innermost first.
  */
-export function parseStack(out: string, dirs?: Dirs): GnoFrame[] {
+export function parseStack(out: string, dirs?: SourceLookup): GnoFrame[] {
 	const frames: GnoFrame[] = [];
 	const re = /^(\d+)\tin (.+)\n\tat (.+)$/gm;
 	for (let m = re.exec(out); m; m = re.exec(out)) {

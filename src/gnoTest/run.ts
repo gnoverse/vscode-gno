@@ -4,7 +4,6 @@
  *--------------------------------------------------------*/
 import {
 	CancellationToken,
-	DebugSession,
 	Location,
 	OutputChannel,
 	Position,
@@ -27,10 +26,7 @@ import { dispose, forEachAsync, GoTest, Workspace } from './utils';
 import { GoTestProfiler, ProfilingOptions } from './profile';
 import { GoExtensionContext } from '../context';
 import path = require('path');
-import { escapeRegExp } from '../subTestUtils';
 import { GnoTestOutputParser } from './gnoTestOutput';
-
-let debugSessionID = 0;
 
 type CollectedTest = { item: TestItem; explicitlyIncluded?: boolean };
 
@@ -102,111 +98,6 @@ export class GoTestRunner {
 			},
 			true
 		);
-
-		ctrl.createRunProfile(
-			'Gno (Debug)',
-			TestRunProfileKind.Debug,
-			async (request, token) => {
-				try {
-					await this.debug(request, token);
-				} catch (error) {
-					const m = 'Failed to debug tests';
-					outputChannel.error(`${m}: ${error}`);
-					await vscode.window.showErrorMessage(m);
-				}
-			},
-			true
-		);
-	}
-
-	async debug(request: TestRunRequest, token?: CancellationToken) {
-		if (!request.include) {
-			await vscode.window.showErrorMessage('The Gno test explorer does not support debugging multiple tests');
-			return;
-		}
-
-		const collected = new Map<TestItem, CollectedTest[]>();
-		const files = new Set<TestItem>();
-		for (const item of request.include) {
-			await this.collectTests(item, true, request.exclude || [], collected, files);
-		}
-
-		const tests = Array.from(collected.values()).reduce((a, b) => a.concat(b), []);
-		if (tests.length > 1) {
-			await vscode.window.showErrorMessage('The Gno test explorer does not support debugging multiple tests');
-			return;
-		}
-
-		const test = tests[0].item;
-		const { name = '' } = GoTest.parseId(test.id);
-		if (!test.uri) return;
-		const doc = await vscode.workspace.openTextDocument(test.uri);
-		await doc.save();
-
-		/*const { testFunctions, suiteToTest } = await getTestFunctionsAndTestSuite(
-			kind === 'benchmark',
-			this.goCtx,
-			doc
-		);*/
-
-		// TODO Can we get output from the debug session, in order to check for
-		// run/pass/fail events?
-
-		const id = `debug #${debugSessionID++} ${name}`;
-		const subs: vscode.Disposable[] = [];
-		const sessionPromise = new Promise<DebugSession | null>((resolve) => {
-			subs.push(
-				vscode.debug.onDidStartDebugSession((s) => {
-					if (s.configuration.sessionID === id) {
-						resolve(s);
-						subs.forEach((s) => s.dispose());
-					}
-				})
-			);
-
-			if (token) {
-				subs.push(
-					token.onCancellationRequested(() => {
-						resolve(null);
-						subs.forEach((s) => s.dispose());
-					})
-				);
-			}
-		});
-
-		const run = this.ctrl.createTestRun(request, `Debug ${name}`);
-		//if (!testFunctions) return;
-		//const started = await debugTestAtCursor(doc, escapeSubTestName(name), testFunctions, suiteToTest, goConfig, id);
-
-		/*if (!started) {
-			subs.forEach((s) => s.dispose());
-			run.end();
-			return;
-		}*/
-
-		const session = await sessionPromise;
-		if (!session) {
-			run.end();
-			return;
-		}
-
-		token?.onCancellationRequested(() => vscode.debug.stopDebugging(session));
-
-		await new Promise<void>((resolve) => {
-			const sub = vscode.debug.onDidTerminateDebugSession(didTerminateSession);
-
-			token?.onCancellationRequested(() => {
-				resolve();
-				sub.dispose();
-			});
-
-			function didTerminateSession(s: DebugSession) {
-				if (s.id !== session?.id) return;
-				resolve();
-				sub.dispose();
-			}
-		});
-		run.end();
 	}
 
 	// Execute tests - TestController.runTest callback
@@ -452,7 +343,7 @@ export class GoTestRunner {
 			flags: rest.flags.includes('-v') ? rest.flags : ['-v', ...rest.flags],
 			outputChannel,
 			dir: pkg.uri?.fsPath ?? '',
-			functions: names.filter((v) => !isFiletest(v)).map((v) => escapeSubTestName(v)),
+			functions: names.filter((v) => !isFiletest(v)),
 			filetests: names.filter(isFiletest)
 		});
 		consume(parser.done());
@@ -724,18 +615,4 @@ export class GoTestRunner {
 		const re = /\[setup failed\]$|^FAIL: [1-9]\d* build errors/;
 		return output.some((x) => re.test(x));
 	}
-}
-
-// escapeSubTestName escapes regexp-like metacharacters. Unlike
-// escapeSubTestName in subTestUtils.ts, this assumes the input are
-// coming from the test explorer test items whose names are computed from
-// the actual test run, not from a hacky source code analysis so escaping
-// empty unprintable characters is not necessary here.
-function escapeSubTestName(v: string) {
-	return v?.includes('/')
-		? v
-				.split('/')
-				.map((part) => escapeRegExp(part), '')
-				.join('/')
-		: v;
 }

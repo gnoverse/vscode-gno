@@ -15,18 +15,26 @@ export interface CrossingFunc {
  */
 export function crossingFuncs(src: string): CrossingFunc[] {
 	const funcs: CrossingFunc[] = [];
-	for (const m of src.matchAll(/^func ([A-Z]\w*)\(\s*\w+\s+realm\s*(?:,([^)]*))?\)/gm)) {
-		funcs.push({ name: m[1], params: parseParams(m[2] ?? ''), offset: m.index! });
+	// Mask comments and literals without moving the CodeLens offsets.
+	const code = src.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|`[^`]*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, (token) =>
+		token.replace(/[^\n]/g, ' ')
+	);
+	for (const m of code.matchAll(/^func\s+([A-Z]\w*)\s*\(\s*(?:(\w+)\s+)?realm\s*(?:,([^)]*))?\)/gm)) {
+		funcs.push({ name: m[1], params: parseParams(m[3] ?? '', !!m[2]), offset: m.index! });
 	}
 	return funcs;
 }
 
 /** Parses Go parameters such as `a, b string, n int` into named types. */
-function parseParams(list: string): { name: string; type: string }[] {
+function parseParams(list: string, named: boolean): { name: string; type: string }[] {
 	const params: { name: string; type: string }[] = [];
 	let pending: string[] = [];
 	for (const part of list.split(',').map((p) => p.trim())) {
 		if (!part) {
+			continue;
+		}
+		if (!named) {
+			params.push({ name: `arg${params.length + 1}`, type: part });
 			continue;
 		}
 		const [name, ...type] = part.split(/\s+/);
@@ -37,19 +45,4 @@ function parseParams(list: string): { name: string; type: string }[] {
 		}
 	}
 	return params;
-}
-
-/**
- * Returns the cause of a gnokey failure from its stderr: the last message
- * trace of a transaction error, which is the innermost when errors are
- * nested, or else its first line.
- */
-export function gnokeyError(stderr: string): string | undefined {
-	const trace = [...stderr.matchAll(/^\s*\d+\s+\S+ - (.+)$/gm)].pop()?.[1];
-	return trace ?? stderr.split('\n').find((l) => l.trim());
-}
-
-/** Reports whether `fileName` is a Gno test or filetest. */
-export function isGnoTestFile(fileName: string): boolean {
-	return /_(file)?test\.gno$/.test(fileName);
 }

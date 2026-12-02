@@ -125,15 +125,34 @@ export function disposeIfEmpty(resolver: GoTestResolver, item: vscode.TestItem |
 }
 
 /**
- * The 'name' group captures the module name of both `module foo` in gno.mod
+ * Matches the module path in both `module foo` in gno.mod
  * and `module = "foo"` in gnomod.toml, without a comment that may follow.
  */
-const moduleNameRegex = /^module\s*=?\s*"?(?<name>[^"\s]+)/mu;
+const moduleNameRegex = /^[ \t]*module(?:[ \t]*=[ \t]*|[ \t]+)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s#"'=]+))/mu;
 
 export function findModuleName(goModContent: string): string {
 	const match = goModContent.toString().match(moduleNameRegex);
 	if (match === null) {
 		throw new Error('failed to find module name in gnomod.toml or gno.mod');
 	}
-	return match.groups?.name ?? '';
+	return match[1] ?? match[2] ?? match[3];
+}
+
+/** Reports whether `fileName` is a Gno test or filetest. */
+export function isGnoTestFile(fileName: string): boolean {
+	return /_(file)?test\.gno$/.test(fileName);
+}
+
+/** Search from the starting directory through the inclusive boundary, or the filesystem root. */
+export async function findAncestor(
+	dir: vscode.Uri,
+	matches: (dir: vscode.Uri) => Promise<unknown>,
+	boundary?: vscode.Uri
+): Promise<vscode.Uri | undefined> {
+	for (;;) {
+		if (await matches(dir)) return dir;
+		const parent = vscode.Uri.joinPath(dir, '..');
+		if (dir.path === parent.path || dir.path === boundary?.path) return undefined;
+		dir = parent;
+	}
 }
